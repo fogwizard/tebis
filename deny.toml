@@ -11,9 +11,10 @@ deny = [
   {name = "openssl"},
   {name = "openssl-sys"},
   {name = "native-tls"},
-  {name = "aws-lc-rs"},
-  {name = "aws-lc-sys"},
 ]
+# `dingtalk-stream-sdk` 0.2 pulls reqwest 0.13, whose default rustls
+# provider is aws-lc. Tebis's own client stays on ring. Do not add
+# aws-lc to first-party code.
 multiple-versions = "warn"
 wildcards = "deny"
 

@@ -127,6 +127,7 @@ fn common_checks() -> Vec<Check> {
     v
 }
 
+#[cfg(unix)]
 fn push_root_check(v: &mut Vec<Check>) {
     // Tebis is a single-user daemon. Running install as root would
     // write the unit/plist into root's home (or HOME=/root) and the
@@ -140,6 +141,9 @@ fn push_root_check(v: &mut Vec<Check>) {
         ));
     }
 }
+
+#[cfg(not(unix))]
+fn push_root_check(_v: &mut Vec<Check>) {}
 
 fn push_env_file_check(v: &mut Vec<Check>) {
     let Ok(path) = crate::setup::env_file_path() else {

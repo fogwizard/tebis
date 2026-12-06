@@ -17,8 +17,12 @@ use crate::notify::NotifyConfig;
 use crate::platform::multiplexer::is_valid_session_name;
 
 pub struct Config {
-    pub bot_token: Arc<str>,
-    pub allowed_user_id: i64,
+    pub client_id: Arc<str>,
+    pub client_secret: Arc<str>,
+    pub app_id: Arc<str>,
+    pub robot_name: Arc<str>,
+    /// Empty until the operator locks the bot to their DingTalk staff id.
+    pub allowed_staff_id: Option<Arc<str>>,
     pub allowed_sessions: Vec<String>,
     pub poll_timeout: u32,
     pub submit_gap_ms: u32,
@@ -37,22 +41,36 @@ fn parse_toggle_env(key: &str, default: bool) -> Result<bool> {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let bot_token =
-            env::var("TELEGRAM_BOT_TOKEN").context("TELEGRAM_BOT_TOKEN env var not set")?;
-
-        if bot_token.is_empty() {
-            bail!("TELEGRAM_BOT_TOKEN is empty");
+        let client_id = env::var("DINGTALK_CLIENT_ID")
+            .context("DINGTALK_CLIENT_ID env var not set")?;
+        if client_id.is_empty() || client_id.chars().any(char::is_whitespace) {
+            bail!("DINGTALK_CLIENT_ID must be a non-empty id with no whitespace");
         }
-        let bot_token: Arc<str> = Arc::from(bot_token);
-
-        let allowed_user_id: i64 = env::var("TELEGRAM_ALLOWED_USER")
-            .context("TELEGRAM_ALLOWED_USER env var not set")?
-            .parse()
-            .context("TELEGRAM_ALLOWED_USER must be a valid integer")?;
-
-        if allowed_user_id <= 0 {
-            bail!("TELEGRAM_ALLOWED_USER must be positive");
+        let client_secret = env::var("DINGTALK_CLIENT_SECRET")
+            .context("DINGTALK_CLIENT_SECRET env var not set")?;
+        if client_secret.len() < 8 || client_secret.chars().any(char::is_whitespace) {
+            bail!("DINGTALK_CLIENT_SECRET is missing or malformed");
         }
+        let app_id = env::var("DINGTALK_APP_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(unset)".to_string());
+        let robot_name = env::var("DINGTALK_ROBOT_NAME")
+            .unwrap_or_else(|_| crate::dingtalk::DEFAULT_ROBOT_NAME.to_string());
+        if robot_name.is_empty() || robot_name.chars().any(char::is_whitespace) {
+            bail!("DINGTALK_ROBOT_NAME must be a single token");
+        }
+        let allowed_staff_id = match env::var("DINGTALK_ALLOWED_STAFF_ID") {
+            Ok(s) if !s.trim().is_empty() => {
+                let s = s.trim().to_string();
+                if s.chars().any(char::is_whitespace) || s.len() > 128 {
+                    bail!("DINGTALK_ALLOWED_STAFF_ID must be one id, at most 128 chars");
+                }
+                Some(Arc::<str>::from(s))
+            }
+            _ => None,
+        };
 
         // Empty → permissive mode.
         let allowed_sessions: Vec<String> = env::var("TELEGRAM_ALLOWED_SESSIONS")
@@ -87,7 +105,7 @@ impl Config {
             bail!("TELEGRAM_SUBMIT_GAP_MS must be between 50 and 5000");
         }
 
-        let notify = load_notify_config(allowed_user_id)?;
+        let notify = load_notify_config(allowed_staff_id.as_deref())?;
         let autostart = load_autostart_config(&allowed_sessions)?;
         let hooks_mode =
             HooksMode::from_env_str(&env::var("TELEGRAM_HOOKS_MODE").unwrap_or_default())
@@ -95,8 +113,11 @@ impl Config {
         let audio = load_audio_config()?;
 
         Ok(Self {
-            bot_token,
-            allowed_user_id,
+            client_id: Arc::from(client_id),
+            client_secret: Arc::from(client_secret),
+            app_id: Arc::from(app_id),
+            robot_name: Arc::from(robot_name),
+            allowed_staff_id,
             allowed_sessions,
             poll_timeout,
             submit_gap_ms,
@@ -397,20 +418,19 @@ fn ensure_safe_voice_name(voice: &str) -> Result<()> {
 
 /// Outbound-notify listener; `NOTIFY_CHAT_ID` defaults to the authorized user so
 /// hooks forward to the sender. Opt out with `TELEGRAM_NOTIFY=off`.
-fn load_notify_config(allowed_user_id: i64) -> Result<Option<NotifyConfig>> {
+fn load_notify_config(allowed_staff_id: Option<&str>) -> Result<Option<NotifyConfig>> {
     if !parse_toggle_env("TELEGRAM_NOTIFY", true)? {
         return Ok(None);
     }
 
-    let chat_id: i64 = match env::var("NOTIFY_CHAT_ID").ok() {
-        Some(s) if !s.is_empty() => s
-            .parse()
-            .context("NOTIFY_CHAT_ID must be a valid integer")?,
-        _ => allowed_user_id,
+    let chat_id = match env::var("NOTIFY_CHAT_ID").ok().filter(|s| !s.trim().is_empty()) {
+        Some(s) => s.trim().to_string(),
+        None => match allowed_staff_id {
+            Some(s) if !s.is_empty() => s.to_string(),
+            // No staff id yet — hook listener stays off until the bot is locked.
+            _ => return Ok(None),
+        },
     };
-    if chat_id == 0 {
-        bail!("NOTIFY_CHAT_ID is 0 — set TELEGRAM_ALLOWED_USER first or override NOTIFY_CHAT_ID");
-    }
 
     let socket_path = env::var("NOTIFY_SOCKET_PATH")
         .map(PathBuf::from)

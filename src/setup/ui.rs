@@ -85,39 +85,23 @@ pub(super) fn note_warn(text: &str) {
     println!("{}  {text}", style("⚠").yellow().bold());
 }
 
-pub(super) fn kv_row(label: &str, desc: &str, example: &str) {
-    const LABEL_COL: usize = 10;
-    const DESC_COL: usize = 22;
-    let label_pad = LABEL_COL.saturating_sub(measure_text_width(label));
-    let desc_pad = DESC_COL.saturating_sub(measure_text_width(desc));
-    println!(
-        "    {}{}{}{}e.g.  {}",
-        style(label).bold(),
-        " ".repeat(label_pad),
-        desc,
-        " ".repeat(desc_pad),
-        style(example).dim().italic(),
-    );
-}
-
 fn row(label: &str, value: &str) {
     println!("    {}  {value}", style(format!("{label:<10}")).dim());
 }
 
-/// `123456789:ABC…XYZ` — enough to recognize, not enough to reuse.
-pub(super) fn mask_token(token: &str) -> String {
-    let Some((head, tail)) = token.split_once(':') else {
-        return style("(invalid)").red().to_string();
-    };
-    let tail_chars: Vec<char> = tail.chars().collect();
-    if tail_chars.len() <= 8 {
-        return format!("{head}:{}", style("…").dim());
+pub(super) fn mask_secret(secret: &str) -> String {
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() < 8 {
+        return style("(set)").dim().to_string();
     }
-    let prefix: String = tail_chars.iter().take(3).collect();
-    let mut suffix_chars: Vec<char> = tail_chars.iter().rev().take(3).copied().collect();
-    suffix_chars.reverse();
-    let suffix: String = suffix_chars.into_iter().collect();
-    format!("{head}:{prefix}{}{suffix}", style("…").dim())
+    let prefix: String = chars.iter().take(3).collect();
+    let mut suffix: Vec<char> = chars.iter().rev().take(3).copied().collect();
+    suffix.reverse();
+    format!(
+        "{prefix}{}{}",
+        style("…").dim(),
+        suffix.into_iter().collect::<String>()
+    )
 }
 
 #[allow(
@@ -125,8 +109,9 @@ pub(super) fn mask_token(token: &str) -> String {
     reason = "wizard-only helper; flat args map to flat output"
 )]
 pub(super) fn print_summary(
-    token: &str,
-    user_id: i64,
+    client_id: &str,
+    client_secret: &str,
+    staff_id: Option<&str>,
     sessions: &[String],
     autostart: Option<&Autostart>,
     hooks_mode: HooksChoice,
@@ -135,7 +120,8 @@ pub(super) fn print_summary(
     tts: Option<&super::TtsChoice>,
 ) {
     divider_rule("Review");
-    let masked_token = mask_token(token);
+    let masked_secret = mask_secret(client_secret);
+    let staff_row = staff_id.unwrap_or("(unset — robot will reply with it)");
     let sessions_row = if sessions.is_empty() {
         style("(any — permissive)").dim().to_string()
     } else {
@@ -214,8 +200,9 @@ pub(super) fn print_summary(
             }
         },
     );
-    row("Bot token", &masked_token);
-    row("User id", &user_id.to_string());
+    row("Client ID", client_id);
+    row("Secret", &masked_secret);
+    row("Staff id", staff_row);
     row("Sessions", &sessions_row);
     row("Agent", &autostart_row);
     row("Hooks", &hooks_row);

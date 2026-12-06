@@ -252,6 +252,19 @@ impl Mux {
         Ok(())
     }
 
+    /// Visible pane, plain text. Caller waits until the shell has printed.
+    pub async fn capture_pane(&self, session: &str) -> Result<String> {
+        let slot = self.slot(session)?;
+        let _guard = slot.lock.lock().await;
+        let out = run_mux(
+            "capture-pane",
+            &["capture-pane", "-p", "-t", &slot.exact_target],
+        )
+        .await?;
+        classify_status(&out, "capture-pane", session)?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
     pub async fn has_session(&self, session: &str) -> Result<bool> {
         let slot = self.slot(session)?;
         let output = run_mux("has-session", &["has-session", "-t", &slot.exact_target]).await?;

@@ -121,7 +121,7 @@ pub(super) async fn html(snapshot: &Snapshot, live: &LiveContext, query: &str) -
   <h2 id="identity-h">Identity &amp; health</h2>
   <div class="panel"><dl>
     {bot_rows}
-    <dt>Authorized Telegram user</dt><dd><code>{allowed_user_id}</code></dd>
+    <dt>Authorized DingTalk user</dt><dd><code>{allowed_staff_id}</code></dd>
     <dt>Multiplexer version</dt><dd><code>{tmux_version}</code></dd>
     <dt>Last successful poll</dt><dd>{last_poll_success_ago}</dd>
     <dt>Handler errors</dt><dd>{handler_errors}</dd>
@@ -177,7 +177,7 @@ pub(super) async fn html(snapshot: &Snapshot, live: &LiveContext, query: &str) -
         pid = snapshot.bridge.pid,
         hostname = sanitize::escape_html(&snapshot.bridge.hostname),
         tmux_version = sanitize::escape_html(&snapshot.bridge.tmux_version),
-        allowed_user_id = snapshot.allowed_user_id,
+        allowed_staff_id = sanitize::escape_html(&snapshot.allowed_staff_id),
         allowlist_display = if permissive {
             r#"<span class="muted">any (permissive)</span>"#.to_string()
         } else {
@@ -275,7 +275,7 @@ pub(super) async fn json(snapshot: &Snapshot, live: &LiveContext) -> String {
             "username": b.username,
         })),
         "config": {
-            "allowed_user_id": snapshot.allowed_user_id,
+            "allowed_staff_id": snapshot.allowed_staff_id,
             "allowed_sessions": snapshot.allowed_sessions,
             "poll_timeout": snapshot.poll_timeout,
             "autostart": snapshot.autostart.as_ref().map(|a| json!({

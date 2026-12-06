@@ -60,7 +60,6 @@ mod windows {
     pub fn atomic_replace(new_binary: &Path, target: &Path) -> Result<()> {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
-        use std::ptr;
 
         use ::windows::Win32::Storage::FileSystem::{
             MOVEFILE_REPLACE_EXISTING, MoveFileExW,
@@ -96,7 +95,7 @@ mod windows {
             let res = unsafe {
                 MoveFileExW(
                     PCWSTR(target_w.as_ptr()),
-                    Some(PCWSTR(old_w.as_ptr())),
+                    PCWSTR(old_w.as_ptr()),
                     MOVEFILE_REPLACE_EXISTING,
                 )
             };
@@ -114,7 +113,7 @@ mod windows {
         let res = unsafe {
             MoveFileExW(
                 PCWSTR(new_w.as_ptr()),
-                Some(PCWSTR(target_w.as_ptr())),
+                PCWSTR(target_w.as_ptr()),
                 MOVEFILE_REPLACE_EXISTING,
             )
         };

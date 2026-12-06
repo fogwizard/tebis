@@ -12,6 +12,10 @@ use crate::platform::tts_support::{NativeTtsKind, native_tts_kind};
 pub(super) struct Discovered {
     pub(super) bot_token: Option<String>,
     pub(super) allowed_user: Option<i64>,
+    pub(super) client_id: Option<String>,
+    pub(super) client_secret: Option<String>,
+    pub(super) app_id: Option<String>,
+    pub(super) staff_id: Option<String>,
     pub(super) allowed_sessions: Option<Vec<String>>,
     pub(super) autostart: Option<Autostart>,
     pub(super) inspect_port: Option<u16>,
@@ -49,6 +53,18 @@ pub(super) fn discover(env_path: &Path) -> Discovered {
             continue;
         };
         match key {
+            "DINGTALK_CLIENT_ID" if !value.is_empty() => {
+                d.client_id = Some(value.to_string());
+            }
+            "DINGTALK_CLIENT_SECRET" if !value.is_empty() => {
+                d.client_secret = Some(value.to_string());
+            }
+            "DINGTALK_APP_ID" if !value.trim().is_empty() => {
+                d.app_id = Some(value.trim().to_string());
+            }
+            "DINGTALK_ALLOWED_STAFF_ID" if !value.trim().is_empty() => {
+                d.staff_id = Some(value.trim().to_string());
+            }
             "TELEGRAM_BOT_TOKEN" if !value.is_empty() => {
                 d.bot_token = Some(value.to_string());
             }

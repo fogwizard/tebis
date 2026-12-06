@@ -20,7 +20,7 @@ use crate::platform::multiplexer::Mux;
 pub struct Snapshot {
     pub bridge: BridgeInfo,
     pub bot: Option<BotInfo>,
-    pub allowed_user_id: i64,
+    pub allowed_staff_id: String,
     pub allowed_sessions: Vec<String>,
     pub poll_timeout: u32,
     pub autostart: Option<AutostartInfo>,
@@ -65,7 +65,7 @@ pub struct BridgeInfo {
 }
 
 pub struct BotInfo {
-    pub id: i64,
+    pub id: String,
     pub first_name: String,
     pub username: Option<String>,
 }
@@ -78,7 +78,7 @@ pub struct AutostartInfo {
 
 pub struct NotifyInfo {
     pub socket_path: String,
-    pub chat_id: i64,
+    pub chat_id: String,
 }
 
 /// Live state sampled per-request. Restart action fires `shutdown`.

@@ -23,6 +23,11 @@ mod ui;
 
 /// Keys the wizard rewrites on every run. Everything else is preserved verbatim.
 const WIZARD_MANAGED_KEYS_ALWAYS: &[&str] = &[
+    "DINGTALK_CLIENT_ID",
+    "DINGTALK_CLIENT_SECRET",
+    "DINGTALK_APP_ID",
+    "DINGTALK_ROBOT_NAME",
+    "DINGTALK_ALLOWED_STAFF_ID",
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_ALLOWED_USER",
     "TELEGRAM_ALLOWED_SESSIONS",
@@ -158,8 +163,13 @@ pub fn run() -> Result<Next> {
         println!();
     }
 
-    let token = steps::step_bot_token(&theme, discovered.bot_token.as_deref())?;
-    let user_id = steps::step_user_id(&theme, discovered.allowed_user)?;
+    let creds = steps::step_bot_token(
+        &theme,
+        discovered.client_id.as_deref(),
+        discovered.client_secret.as_deref(),
+        discovered.app_id.as_deref(),
+    )?;
+    let staff_id = steps::step_user_id(&theme, discovered.staff_id.as_deref())?;
     let sessions = steps::step_session_allowlist(&theme, discovered.allowed_sessions.as_deref())?;
     let autostart = steps::step_autostart(&theme, &sessions, discovered.autostart.as_ref())?;
     let hooks_mode = steps::step_hooks_mode(&theme, autostart.as_ref(), discovered.hooks_mode)?;
@@ -168,8 +178,9 @@ pub fn run() -> Result<Next> {
     let tts = steps::step_tts(&theme, discovered.tts.as_ref())?;
 
     ui::print_summary(
-        &token,
-        user_id,
+        &creds.client_id,
+        &creds.client_secret,
+        staff_id.as_deref(),
         &sessions,
         autostart.as_ref(),
         hooks_mode,
@@ -194,8 +205,10 @@ pub fn run() -> Result<Next> {
 
     let extras = extra_lines_to_preserve(&env_path);
     let mut content = build_env_file(
-        &token,
-        user_id,
+        &creds.client_id,
+        &creds.client_secret,
+        creds.app_id.as_deref(),
+        staff_id.as_deref(),
         &sessions,
         autostart.as_ref(),
         inspect_port,
@@ -286,8 +299,10 @@ pub fn env_file_path() -> Result<PathBuf> {
     reason = "grouping wizard outputs into a struct just for fn-arity hurts readability"
 )]
 fn build_env_file(
-    token: &str,
-    user_id: i64,
+    client_id: &str,
+    client_secret: &str,
+    app_id: Option<&str>,
+    staff_id: Option<&str>,
     sessions: &[String],
     autostart: Option<&Autostart>,
     inspect_port: Option<u16>,
@@ -299,8 +314,26 @@ fn build_env_file(
     use std::fmt::Write as _;
     let mut out = String::new();
     out.push_str("# Written by `tebis setup`. Safe to hand-edit.\n\n");
-    let _ = writeln!(out, "TELEGRAM_BOT_TOKEN={token}");
-    let _ = writeln!(out, "TELEGRAM_ALLOWED_USER={user_id}");
+    let _ = writeln!(out, "DINGTALK_CLIENT_ID={client_id}");
+    let _ = writeln!(out, "DINGTALK_CLIENT_SECRET={client_secret}");
+    if let Some(id) = app_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = writeln!(out, "DINGTALK_APP_ID={id}");
+    } else {
+        out.push_str("# DINGTALK_APP_ID is optional. Stream login uses the client id.\n");
+    }
+    let _ = writeln!(
+        out,
+        "DINGTALK_ROBOT_NAME={}",
+        crate::dingtalk::DEFAULT_ROBOT_NAME
+    );
+    if let Some(id) = staff_id {
+        let _ = writeln!(out, "DINGTALK_ALLOWED_STAFF_ID={id}");
+    } else {
+        out.push_str(
+            "# DINGTALK_ALLOWED_STAFF_ID is unset. Message the robot once;\n\
+             # it replies with your staff id and does not run the command.\n",
+        );
+    }
     if sessions.is_empty() {
         out.push_str(
             "# TELEGRAM_ALLOWED_SESSIONS unset: any valid terminal session name is accepted.\n\

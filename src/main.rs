@@ -12,13 +12,14 @@ use tracing_subscriber::EnvFilter;
 use tebis::bridge::session;
 use tebis::platform::multiplexer as mux;
 use tebis::platform::signal::shutdown_signal;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tebis::{
-    audio, bridge, config, hooks_cli, inspect, lockfile, metrics, notify, security, service, setup,
-    telegram,
+    audio, bridge, config, hooks_cli, inspect, lockfile, metrics, notify, service, setup,
 };
 
 const HELP: &str = "\
-tebis - Telegram to local terminal bridge
+tebis - DingTalk to local terminal bridge
 
 Usage:
   tebis                 Run in foreground (auto-loads the per-user env file).
@@ -48,12 +49,15 @@ Usage:
   tebis --version / -V  Print version.
 
 Required env (set by `tebis setup` or your own scripts):
-  TELEGRAM_BOT_TOKEN            Bot token from @BotFather
-  TELEGRAM_ALLOWED_USER         Your numeric Telegram user id
+  DINGTALK_CLIENT_ID            DingTalk app client id (AppKey)
+  DINGTALK_CLIENT_SECRET        DingTalk app client secret
 
 Optional env:
+  DINGTALK_APP_ID               Console app id
+  DINGTALK_ROBOT_NAME           Robot name used to strip @mentions (default telegram)
+  DINGTALK_ALLOWED_STAFF_ID     Your DingTalk staff id. Unset: the bot replies with the id and ignores commands
   TELEGRAM_ALLOWED_SESSIONS     Comma-separated terminal session allowlist
-  TELEGRAM_POLL_TIMEOUT         Long-poll seconds (default 30, 1..=900)
+  TELEGRAM_POLL_TIMEOUT         Retained setting (default 30, 1..=900)
   TELEGRAM_SUBMIT_GAP_MS        Text→Enter sleep in ms (default 300, 50..=5000)
   TELEGRAM_AUTOSTART_SESSION    Autostart session name
   TELEGRAM_AUTOSTART_DIR        Autostart working directory
@@ -188,7 +192,7 @@ fn prepare_audio_downloads() -> Result<()> {
 }
 
 fn ensure_env_loaded() -> Result<()> {
-    if env::var("TELEGRAM_BOT_TOKEN").is_ok_and(|v| !v.is_empty()) {
+    if env::var("DINGTALK_CLIENT_SECRET").is_ok_and(|v| !v.is_empty()) {
         return Ok(());
     }
     let Ok(path) = setup::env_file_path() else {
@@ -213,25 +217,25 @@ const fn hooks_mode_label(mode: tebis::agent_hooks::HooksMode) -> &'static str {
 fn nudge_to_setup() -> ! {
     eprintln!(
         "tebis: no config found — run `tebis setup` first.\n\
-         (Expected env vars like TELEGRAM_BOT_TOKEN; see `tebis --help`.)"
+         (Expected env vars like DINGTALK_CLIENT_ID; see `tebis --help`.)"
     );
     process::exit(2);
 }
 
-fn unauthorized_dead_end(err: &telegram::TelegramError) -> anyhow::Error {
+fn unauthorized_dead_end() -> anyhow::Error {
     let env_path = setup::env_file_path()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "the tebis env file".to_string());
     eprintln!();
     eprintln!(
-        "  {}  Telegram rejected the bot token (401 Unauthorized).",
+        "  {}  DingTalk rejected the client id or secret.",
         console::style("✗").red().bold()
     );
     eprintln!();
-    eprintln!("  The token in {env_path} is wrong, revoked, or was regenerated");
-    eprintln!("  in BotFather. Re-run `tebis setup` to paste a fresh one.");
+    eprintln!("  Check DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET in {env_path}.");
+    eprintln!("  Re-run `tebis setup` to paste them again.");
     eprintln!();
-    anyhow::anyhow!("bot token rejected by Telegram (401 Unauthorized): {err}")
+    anyhow::anyhow!("DingTalk rejected the client credentials")
 }
 
 fn acquire_instance_lock() -> Result<lockfile::LockFile> {
@@ -277,6 +281,8 @@ fn acquire_instance_lock() -> Result<lockfile::LockFile> {
     reason = "top-level wiring; factoring just shuffles it"
 )]
 async fn run_bridge() -> Result<()> {
+    // rustls 0.23 sees both ring and the SDK's aws-lc and refuses to guess.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     print_startup_banner();
 
     let _lock = acquire_instance_lock()?;
@@ -285,7 +291,11 @@ async fn run_bridge() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,hyper=warn,hyper_util=warn,rustls=warn")),
+                .unwrap_or_else(|_| {
+                    EnvFilter::new(
+                        "info,hyper=warn,hyper_util=warn,rustls=warn,dingtalk_stream=warn",
+                    )
+                }),
         )
         .with_target(false)
         .init();
@@ -306,13 +316,16 @@ async fn run_bridge() -> Result<()> {
 
     let mut config = config::Config::from_env()?;
     tracing::info!(
-        allowed_user = config.allowed_user_id,
+        client_id = %config.client_id,
+        app_id = %config.app_id,
+        robot = %config.robot_name,
+        staff_id = config.allowed_staff_id.as_deref().unwrap_or("(unset)"),
         sessions = ?config.allowed_sessions,
         "Config loaded"
     );
 
-    // Shutdown token built before Telegram startup so SIGTERM during
-    // a getMe/deleteWebhook outage breaks out of the retry budget.
+    // Shutdown token exists before the stream connects so SIGTERM during
+    // the first handshake still unwinds cleanly.
     let shutdown = CancellationToken::new();
     let tracker = TaskTracker::new();
     {
@@ -323,33 +336,6 @@ async fn run_bridge() -> Result<()> {
             shutdown.cancel();
         });
     }
-
-    let tg = Arc::new(telegram::TelegramClient::new(&config.bot_token));
-    let delete_webhook_result = tokio::select! {
-        r = tg.delete_webhook() => r,
-        () = shutdown.cancelled() => return Ok(()),
-    };
-    if let Err(e) = delete_webhook_result {
-        if e.is_unauthorized() {
-            return Err(unauthorized_dead_end(&e));
-        }
-        return Err(e.into());
-    }
-    let get_me_result = tokio::select! {
-        r = tg.get_me() => r,
-        () = shutdown.cancelled() => return Ok(()),
-    };
-    let me = match get_me_result {
-        Ok(me) => me,
-        Err(e) if e.is_unauthorized() => return Err(unauthorized_dead_end(&e)),
-        Err(e) => return Err(e.into()),
-    };
-    tracing::info!(
-        bot_id = me.id,
-        bot_username = ?me.username,
-        "Bot connected: {}",
-        me.first_name
-    );
 
     let inspect_port: Option<u16> = match env::var("INSPECT_PORT") {
         Ok(s) => Some(
@@ -413,11 +399,15 @@ async fn run_bridge() -> Result<()> {
                 tmux_version: tmux_ver,
             },
             bot: Some(inspect::BotInfo {
-                id: me.id,
-                first_name: me.first_name.clone(),
-                username: me.username.clone(),
+                id: config.client_id.to_string(),
+                first_name: config.robot_name.to_string(),
+                username: Some(config.robot_name.to_string()),
             }),
-            allowed_user_id: config.allowed_user_id,
+            allowed_staff_id: config
+                .allowed_staff_id
+                .as_deref()
+                .unwrap_or("(unset)")
+                .to_string(),
             allowed_sessions: config.allowed_sessions.clone(),
             poll_timeout: config.poll_timeout,
             autostart: config.autostart.as_ref().map(|a| inspect::AutostartInfo {
@@ -427,7 +417,7 @@ async fn run_bridge() -> Result<()> {
             }),
             notify: config.notify.as_ref().map(|n| inspect::NotifyInfo {
                 socket_path: n.socket_path.to_string_lossy().into_owned(),
-                chat_id: n.chat_id,
+                chat_id: n.chat_id.clone(),
             }),
             hooks: inspect::HooksInfo {
                 mode: hooks_mode_label(config.hooks_mode),
@@ -491,19 +481,50 @@ async fn run_bridge() -> Result<()> {
     let typing = bridge::typing::TypingRegistry::new();
     let voice_pref = bridge::voice_pref::VoicePref::new();
 
+    let auth_failed = Arc::new(AtomicBool::new(false));
+    let handler = Arc::new(bridge::RobotHandler {
+        topic: bridge::RobotHandler::topic(),
+        allowed_staff_id: config.allowed_staff_id.clone(),
+        robot_name: config.robot_name.clone(),
+        tmux: tmux.clone(),
+        session: session_state.clone(),
+        started_at,
+        metrics: metrics.clone(),
+        tracker: tracker.clone(),
+        shutdown: shutdown.clone(),
+        audio: audio.clone(),
+        env_file_path: env::var("BRIDGE_ENV_FILE").ok().map(std::path::PathBuf::from),
+        typing: typing.clone(),
+        voice_pref: voice_pref.clone(),
+    });
+    let stream = dingtalk_stream::DingTalkStream::with_config(
+        dingtalk_stream::Credential::new(
+            config.client_id.to_string(),
+            config.client_secret.to_string(),
+        ),
+        dingtalk_stream::ClientConfig {
+            ua: format!("tebis/{}", env!("CARGO_PKG_VERSION")),
+            ..dingtalk_stream::ClientConfig::default()
+        },
+    )
+    .register_callback_handler(handler)
+    .await
+    .register_lifecycle_listener(Arc::new(tebis::dingtalk::TraceLife {
+        shutdown: shutdown.clone(),
+        auth_failed: auth_failed.clone(),
+    }))
+    .await;
+    let stream = Arc::new(stream);
+    let (stream, stream_task) = stream
+        .start()
+        .await
+        .context("starting DingTalk stream")?;
+
     if let Some(n) = config.notify {
-        let tts_spawn = audio.as_ref().map(|a| notify::TtsSpawn {
-            audio: a.clone(),
-            voice_pref: voice_pref.clone(),
-            metrics: metrics.clone(),
-            tracker: tracker.clone(),
-            shutdown: shutdown.clone(),
-        });
-        let forwarder = Arc::new(notify::TelegramForwarder::new(
-            tg.clone(),
+        let forwarder = Arc::new(notify::DingForwarder::new(
+            stream.clone(),
             n.chat_id,
             typing.clone(),
-            tts_spawn,
         ));
         notify::spawn(&tracker, shutdown.clone(), n.socket_path, forwarder)?;
     }
@@ -519,137 +540,20 @@ async fn run_bridge() -> Result<()> {
         inspect::spawn(&tracker, shutdown.clone(), port, snapshot, live)?;
     }
 
-    let env_file_path: Option<std::path::PathBuf> = env::var("BRIDGE_ENV_FILE")
-        .ok()
-        .map(std::path::PathBuf::from);
-
-    let mut offset: Option<i64> = None;
-    let mut backoff = Duration::from_secs(1);
-    // 409: wait poll_timeout+5s so the other poller's long-poll expires.
-    let conflict_backoff = Duration::from_secs(u64::from(config.poll_timeout) + 5);
-
-    tracing::info!(poll_timeout_secs = config.poll_timeout, "Bridge ready");
+    tracing::info!("DingTalk stream starting");
 
     print_ready_status(
-        &me,
-        config.allowed_user_id,
+        &config.robot_name,
+        &config.client_id,
+        &config.app_id,
+        config.allowed_staff_id.as_deref().unwrap_or("(unset)"),
         &ready_allowlist,
         ready_autostart.as_deref(),
         inspect_port,
     );
 
-    loop {
-        let poll_result = tokio::select! {
-            r = tg.get_updates(offset, config.poll_timeout) => r,
-            () = shutdown.cancelled() => break,
-        };
-
-        match poll_result {
-            Ok(updates) => {
-                backoff = Duration::from_secs(1);
-                metrics.record_poll_success();
-                if updates.len() >= 100 {
-                    tracing::info!(
-                        count = updates.len(),
-                        "getUpdates returned full batch — more may be pending"
-                    );
-                }
-
-                for update in updates {
-                    offset = Some(update.update_id + 1);
-
-                    if !security::is_authorized(&update, config.allowed_user_id) {
-                        continue;
-                    }
-
-                    let Some(message) = update.message else {
-                        continue;
-                    };
-                    let chat_id = message.chat.id;
-                    let message_id = message.message_id;
-
-                    let payload = if let Some(text) = message.text {
-                        tracing::debug!(chat_id, bytes = text.len(), "Received text message");
-                        bridge::Payload::Text(text)
-                    } else if let Some(v) = message.voice {
-                        tracing::debug!(
-                            chat_id,
-                            duration_sec = v.duration,
-                            size = ?v.file_size,
-                            "Received voice message"
-                        );
-                        bridge::Payload::Voice {
-                            file_id: v.file_id,
-                            duration_sec: v.duration,
-                            size_bytes: v.file_size,
-                        }
-                    } else if let Some(a) = message.audio {
-                        // Audio uploads share the voice path; codec only accepts OGG/Opus.
-                        tracing::debug!(
-                            chat_id,
-                            duration_sec = a.duration,
-                            size = ?a.file_size,
-                            mime = ?a.mime_type,
-                            "Received audio file"
-                        );
-                        bridge::Payload::Voice {
-                            file_id: a.file_id,
-                            duration_sec: a.duration,
-                            size_bytes: a.file_size,
-                        }
-                    } else {
-                        continue;
-                    };
-
-                    let ctx = bridge::HandlerContext {
-                        tg: tg.clone(),
-                        tmux: tmux.clone(),
-                        session: session_state.clone(),
-                        started_at,
-                        metrics: metrics.clone(),
-                        tracker: tracker.clone(),
-                        shutdown: shutdown.clone(),
-                        audio: audio.clone(),
-                        env_file_path: env_file_path.clone(),
-                        typing: typing.clone(),
-                        voice_pref: voice_pref.clone(),
-                    };
-
-                    tracker.spawn(bridge::handle_update(ctx, chat_id, message_id, payload));
-                }
-            }
-            Err(e) if e.is_conflict() => {
-                metrics.record_poll_error();
-                tracing::warn!(
-                    err = %e,
-                    backoff_secs = conflict_backoff.as_secs(),
-                    "409 Conflict — another poller is active (maybe the background service?)"
-                );
-                tokio::select! {
-                    () = tokio::time::sleep(conflict_backoff) => {}
-                    () = shutdown.cancelled() => break,
-                }
-            }
-            // 401 mid-session: token was revoked. Exit clean instead of retry-spamming.
-            Err(e) if e.is_unauthorized() => {
-                metrics.record_poll_error();
-                return Err(unauthorized_dead_end(&e));
-            }
-            Err(e) => {
-                metrics.record_poll_error();
-                tracing::error!(
-                    err = %e,
-                    backoff_secs = backoff.as_secs(),
-                    "getUpdates failed, backing off"
-                );
-                tokio::select! {
-                    () = tokio::time::sleep(backoff) => {}
-                    () = shutdown.cancelled() => break,
-                }
-                backoff = backoff.saturating_mul(2).min(Duration::from_mins(1));
-            }
-        }
-    }
+    shutdown.cancelled().await;
+    stream_task.abort();
 
     tracing::info!("Draining in-flight handlers (15s budget)…");
     tracker.close();
@@ -660,6 +564,9 @@ async fn run_bridge() -> Result<()> {
         tracing::info!("Shutdown complete");
     } else {
         tracing::warn!("Shutdown drain timed out; exiting anyway");
+    }
+    if auth_failed.load(Ordering::Relaxed) {
+        return Err(unauthorized_dead_end());
     }
     Ok(())
 }
@@ -674,13 +581,15 @@ fn print_startup_banner() {
         "  {}  {}  {}",
         console::style("tebis").bold().cyan(),
         console::style(format!("v{version}")).dim(),
-        console::style(format!("· Telegram → {} bridge", mux::BINARY)).dim(),
+        console::style(format!("· DingTalk → {} bridge", mux::BINARY)).dim(),
     );
 }
 
 fn print_ready_status(
-    me: &tebis::telegram::types::BotUser,
-    allowed: i64,
+    robot_name: &str,
+    client_id: &str,
+    app_id: &str,
+    allowed: &str,
     allowlist: &[String],
     autostart: Option<&str>,
     inspect_port: Option<u16>,
@@ -690,23 +599,18 @@ fn print_ready_status(
     if !term.is_term() {
         return;
     }
-    let username = me
-        .username
-        .as_deref()
-        .map_or_else(|| "(no @username)".to_string(), |u| format!("@{u}"));
 
     println!();
     println!(
         "  {}  {}",
         style("online").green().bold(),
-        style("— waiting for messages").dim(),
+        style("— DingTalk stream connecting").dim(),
     );
     println!();
-    kv(
-        "Bot",
-        &format!("{} · {} · id {}", me.first_name, username, me.id),
-    );
-    kv("Allowed user", &format!("id {allowed}"));
+    kv("Robot", &format!("@{robot_name}"));
+    kv("Client ID", client_id);
+    kv("App ID", app_id);
+    kv("Allowed user", allowed);
     if allowlist.is_empty() {
         kv("Sessions", "(any — permissive)");
     } else {

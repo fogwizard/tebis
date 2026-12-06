@@ -1,4 +1,4 @@
-//! Step 1 — `BotFather` token prompt.
+//! Step 1 — DingTalk client id and client secret.
 
 use anyhow::{Context, Result};
 use console::style;
@@ -7,104 +7,133 @@ use dialoguer::{Confirm, Input};
 
 use super::super::ui;
 
+pub(in crate::setup) struct DingCreds {
+    pub(in crate::setup) client_id: String,
+    pub(in crate::setup) client_secret: String,
+    pub(in crate::setup) app_id: Option<String>,
+}
+
 pub(in crate::setup) fn step_bot_token(
     theme: &ColorfulTheme,
-    existing: Option<&str>,
-) -> Result<String> {
-    ui::step_header(1, "Create a Telegram bot");
+    existing_id: Option<&str>,
+    existing_secret: Option<&str>,
+    existing_app_id: Option<&str>,
+) -> Result<DingCreds> {
+    ui::step_header(1, "DingTalk Stream credentials");
 
-    // Mask the current token; don't leak it as a prompt default.
-    if let Some(token) = existing
-        && validate(token).is_ok()
+    if let (Some(id), Some(secret)) = (existing_id, existing_secret)
+        && validate_client_id(id).is_ok()
+        && validate_secret(secret).is_ok()
     {
         println!(
-            "Current: {}   {}",
-            style(ui::mask_token(token)).bold(),
-            style("(masked)").dim(),
+            "Current client id: {}    secret: {}",
+            style(id).bold(),
+            style(ui::mask_secret(secret)).bold(),
         );
         println!();
         if Confirm::with_theme(theme)
-            .with_prompt("Keep the current bot token?")
+            .with_prompt("Keep the current client id and secret?")
             .default(true)
             .interact()
-            .context("prompt: keep token")?
+            .context("prompt: keep credentials")?
         {
-            return Ok(token.to_string());
+            return Ok(DingCreds {
+                client_id: id.to_string(),
+                client_secret: secret.to_string(),
+                app_id: existing_app_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            });
         }
         println!();
     }
 
     println!(
-        "Open {} in Telegram — the one with the {} (official).",
-        style("@BotFather").cyan().bold(),
-        style("blue checkmark").blue().bold(),
+        "From the DingTalk developer console, copy the app {} and {}.",
+        style("Client ID").bold(),
+        style("Client Secret").bold(),
     );
-    println!(
-        "Tap {}, send {}, and answer two prompts:",
-        style("Start").bold(),
-        style("/newbot").bold(),
-    );
-    println!();
-    ui::kv_row("name", "any display name", "My Bridge");
-    ui::kv_row("username", "ends in \"bot\"", "my_bridge_bot");
-    println!();
-    println!("BotFather replies with a single token. Paste the whole line below.");
-    println!();
-    println!(
-        "    {}",
-        style("<bot-id>:<token-from-BotFather>").dim().italic(),
-    );
+    println!("Stream mode uses those two values. The console app id is optional.");
     println!();
 
-    Input::<String>::with_theme(theme)
-        .with_prompt("Bot token")
-        .validate_with(|s: &String| -> std::result::Result<(), &'static str> { validate(s) })
+    let mut id_prompt = Input::<String>::with_theme(theme)
+        .with_prompt("Client ID")
+        .validate_with(|s: &String| validate_client_id(s));
+    if let Some(id) = existing_id.filter(|s| validate_client_id(s).is_ok()) {
+        id_prompt = id_prompt.default(id.to_string());
+    }
+    let client_id = id_prompt.interact_text().context("prompt: client id")?;
+    let client_secret = Input::<String>::with_theme(theme)
+        .with_prompt("Client Secret")
+        .validate_with(|s: &String| validate_secret(s))
         .interact_text()
-        .context("prompt: bot token")
+        .context("prompt: client secret")?;
+    let mut app_prompt = Input::<String>::with_theme(theme)
+        .with_prompt("App ID (empty to skip)")
+        .allow_empty(true)
+        .validate_with(|s: &String| validate_app_id(s));
+    if let Some(id) = existing_app_id.map(str::trim).filter(|s| !s.is_empty()) {
+        app_prompt = app_prompt.default(id.to_string());
+    }
+    let app_id = app_prompt.interact_text().context("prompt: app id")?;
+    let app_id = app_id.trim().to_string();
+    let app_id = if app_id.is_empty() { None } else { Some(app_id) };
+    Ok(DingCreds {
+        client_id,
+        client_secret,
+        app_id,
+    })
 }
 
-/// Cheap pre-check for common paste errors — `getMe` has final say.
-fn validate(s: &str) -> std::result::Result<(), &'static str> {
-    let Some((head, tail)) = s.split_once(':') else {
-        return Err("expected format: <digits>:<chars>");
-    };
-    if head.is_empty() || !head.chars().all(|c| c.is_ascii_digit()) {
-        return Err("bot id (part before ':') must be digits only");
+pub(in crate::setup) fn validate_app_id(s: &str) -> std::result::Result<(), &'static str> {
+    let s = s.trim();
+    if s.is_empty() || (s.len() <= 64 && !s.chars().any(char::is_whitespace)) {
+        Ok(())
+    } else {
+        Err("app id must be one token, at most 64 characters")
     }
-    if tail.len() < 30 {
-        return Err("token chars too short — did you paste it whole?");
+}
+
+pub(in crate::setup) fn validate_client_id(s: &str) -> std::result::Result<(), &'static str> {
+    if (8..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric()) {
+        Ok(())
+    } else {
+        Err("client id must be 8–64 letters or digits")
     }
-    if !tail
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub(in crate::setup) fn validate_secret(s: &str) -> std::result::Result<(), &'static str> {
+    if s.len() >= 8
+        && !s.chars().any(char::is_whitespace)
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err("unexpected characters — paste exactly what BotFather sent");
+        Ok(())
+    } else {
+        Err("client secret looks truncated or contains whitespace")
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::validate;
-
-    fn fake_bot_token() -> String {
-        format!(
-            "{}:{}{}",
-            "123456789", "ABCdefGHIjklMNOpqrSTUvwxYZ", "-1234567890_abcd"
-        )
-    }
+    use super::{validate_app_id, validate_client_id, validate_secret};
 
     #[test]
-    fn accepts_real_shape() {
-        assert!(validate(&fake_bot_token()).is_ok());
+    fn accepts_client_id_and_secret() {
+        assert!(validate_client_id("dingexampleid01").is_ok());
+        assert!(validate_secret("abcdefgh-SECRET_value1").is_ok());
+        assert!(validate_app_id("").is_ok());
+        assert!(validate_app_id("00000000-0000-0000-0000-000000000000").is_ok());
     }
 
     #[test]
     fn rejects_bad_shapes() {
-        assert!(validate("").is_err());
-        assert!(validate("no-colon").is_err());
-        assert!(validate("abc:short").is_err());
-        assert!(validate(":missinghead-chars-for-token").is_err());
-        assert!(validate("123:withspaces too short").is_err());
+        assert!(validate_client_id("").is_err());
+        assert!(validate_client_id("has space").is_err());
+        assert!(validate_client_id("short").is_err());
+        assert!(validate_secret("").is_err());
+        assert!(validate_secret("short").is_err());
+        assert!(validate_secret("has space here").is_err());
     }
 }

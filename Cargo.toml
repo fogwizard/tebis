@@ -7,7 +7,7 @@
 members = [".", "crates/tebis-tts-kokoro"]
 
 [package]
-description = "Telegram-to-multiplexer bridge for driving AI coding agents from a phone"
+description = "DingTalk-to-multiplexer bridge for driving AI coding agents from a phone"
 edition = "2024"
 license = "MIT"
 name = "tebis"
@@ -30,11 +30,18 @@ reqwest = {version = "0.12", default-features = false, features = ["json", "mult
 directories = "6"
 # `ring::digest::SHA256` for streaming download hashing in audio::fetch.
 ring = "0.17"
+# rustls 0.23 has both ring and the SDK's aws-lc linked in, so it will not
+# pick a process default. Install ring before any TLS handshake.
+rustls = {version = "0.23", default-features = false, features = ["ring", "std"]}
 serde = {version = "1.0.228", features = ["derive"]}
 serde_json = "1.0.149"
 thiserror = "2.0.18"
 tokio = {version = "1.52.1", features = ["rt-multi-thread", "macros", "signal", "process", "time", "sync", "net", "io-util"]}
 tokio-util = {version = "0.7.18", features = ["rt"]}
+async-trait = "0.1"
+# Stream-mode robot client. Its reqwest 0.13 default TLS provider is aws-lc;
+# tebis's own HTTP client stays on ring. See deny.toml.
+dingtalk-stream-sdk = "0.2.5"
 tracing = "0.1.44"
 tracing-subscriber = {version = "0.3.23", features = ["fmt", "env-filter"]}
 ogg = "0.9"

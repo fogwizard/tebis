@@ -1,28 +1,19 @@
-//! Auth gate. Drops messages from anyone other than the configured user_id.
+//! Auth gate. Drops messages from anyone other than the configured staff id.
+//! Nicks are mutable, so they are never an identity.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::telegram::types::Update;
-
-/// Per-sender unauthorized-log cooldown so DM-spam can't fill the journal.
+/// Per-sender unauthorized-log cooldown so a stranger can't fill the journal.
 const UNAUTHORIZED_LOG_COOLDOWN: Duration = Duration::from_secs(300);
 
-/// Authorize by numeric `user_id` only — usernames are mutable
-/// (CVE-2026-28480).
-pub fn is_authorized(update: &Update, allowed_user_id: i64) -> bool {
-    let Some(message) = &update.message else {
-        return false;
-    };
-    let Some(user) = &message.from else {
-        return false;
-    };
-    if user.id != allowed_user_id {
-        if should_log_unauthorized(user.id) {
+/// Authorize by DingTalk `senderStaffId` only.
+pub fn is_authorized(staff_id: &str, allowed_staff_id: &str) -> bool {
+    if staff_id.is_empty() || staff_id != allowed_staff_id {
+        if should_log_unauthorized(staff_id) {
             tracing::warn!(
-                unauthorized_user_id = user.id,
-                username = ?user.username,
+                unauthorized_staff_id = staff_id,
                 "Unauthorized message — silently dropping (further rejections from this id suppressed for 5 min)"
             );
         }
@@ -34,8 +25,8 @@ pub fn is_authorized(update: &Update, allowed_user_id: i64) -> bool {
 /// Soft cap so an id-rotating attacker can't grow the map unbounded.
 const SEEN_SOFT_CAP: usize = 1024;
 
-fn should_log_unauthorized(user_id: i64) -> bool {
-    static SEEN: OnceLock<Mutex<HashMap<i64, Instant>>> = OnceLock::new();
+fn should_log_unauthorized(staff_id: &str) -> bool {
+    static SEEN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     let seen = SEEN.get_or_init(|| Mutex::new(HashMap::new()));
     let Ok(mut guard) = seen.lock() else {
         return true;
@@ -44,10 +35,10 @@ fn should_log_unauthorized(user_id: i64) -> bool {
     if guard.len() >= SEEN_SOFT_CAP {
         guard.retain(|_, last| now.duration_since(*last) < UNAUTHORIZED_LOG_COOLDOWN);
     }
-    match guard.get(&user_id) {
+    match guard.get(staff_id) {
         Some(last) if now.duration_since(*last) < UNAUTHORIZED_LOG_COOLDOWN => false,
         _ => {
-            guard.insert(user_id, now);
+            guard.insert(staff_id.to_string(), now);
             true
         }
     }
@@ -59,21 +50,23 @@ mod tests {
 
     #[test]
     fn unauthorized_log_cooldown_suppresses_repeats() {
-        // Distinct ids avoid races with other tests sharing the module-global SEEN map.
-        let attacker = 999_999_001;
-        let other = 999_999_002;
+        let attacker = "staff-999-001";
+        let other = "staff-999-002";
         assert!(should_log_unauthorized(attacker), "first must log");
         assert!(
             !should_log_unauthorized(attacker),
             "second within cooldown must suppress"
         );
         assert!(
-            !should_log_unauthorized(attacker),
-            "third within cooldown must suppress"
-        );
-        assert!(
             should_log_unauthorized(other),
             "different sender is independent"
         );
+    }
+
+    #[test]
+    fn only_exact_staff_id_passes() {
+        assert!(is_authorized("16650", "16650"));
+        assert!(!is_authorized("16651", "16650"));
+        assert!(!is_authorized("", "16650"));
     }
 }

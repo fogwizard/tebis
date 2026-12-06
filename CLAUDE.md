@@ -56,9 +56,10 @@ This is a single-user personal daemon. The list below is the small set
 of properties that actually matter; relax any of them only with
 explicit discussion.
 
-1. **Auth by numeric `user.id` only.** Never by username (CVE-2026-28480).
-   `is_authorized` returns false for any update without a `from.id` in
-   the configured allowlist; the polling loop drops the update.
+1. **Auth by DingTalk `senderStaffId` only.** Never by `senderNick`
+ (nicks are mutable, same class of bug as CVE-2026-28480).
+ `is_authorized` returns false when the staff id is missing or not the
+ configured allowlist entry; the stream loop drops the callback.
 
 2. **Session-name regex `[A-Za-z0-9._-]{1,64}` is always enforced** at
    every `send_keys` / `kill_session` via

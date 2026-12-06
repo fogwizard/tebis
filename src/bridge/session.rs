@@ -52,6 +52,17 @@ impl SessionState {
         self.autostart.as_ref().map(|a| a.session.as_str())
     }
 
+    /// Agent autostart sessions already push a reply through hooks.
+    /// A pane dump on top of that would be the raw TUI.
+    pub fn replies_via_hooks(&self, session: &str) -> bool {
+        let Some(auto) = &self.autostart else {
+            return false;
+        };
+        self.hooks_mode == HooksMode::Auto
+            && auto.session == session
+            && AgentKind::detect(&auto.command).is_some()
+    }
+
     /// `autostart_lock` serializes provisioning so concurrent messages don't
     /// race the TUI-boot sleep, and so hook install runs only once per cold
     /// start — the second caller hits the `target()` early-return.
@@ -274,6 +285,32 @@ mod tests {
     fn constructs_with_autostart() {
         let s = SessionState::new(Some(autostart("s")), HooksMode::Off);
         assert_eq!(s.autostart_session(), Some("s"));
+    }
+
+    #[test]
+    fn shell_sessions_do_not_reply_via_hooks() {
+        let shell = SessionState::new(Some(autostart("s")), HooksMode::Auto);
+        assert!(!shell.replies_via_hooks("s"));
+        assert!(!shell.replies_via_hooks("other"));
+    }
+
+    #[test]
+    fn agent_autostart_replies_via_hooks() {
+        let mut auto = autostart("claude");
+        auto.command = "claude".into();
+        let s = SessionState::new(Some(auto), HooksMode::Auto);
+        assert!(s.replies_via_hooks("claude"));
+        assert!(!s.replies_via_hooks("demo"));
+        let off = SessionState::new(
+            Some(AutostartConfig {
+                session: "claude".into(),
+                dir: "/tmp".into(),
+                command: "claude".into(),
+                tui_boot_delay: Duration::from_secs(3),
+            }),
+            HooksMode::Off,
+        );
+        assert!(!off.replies_via_hooks("claude"));
     }
 
     #[test]

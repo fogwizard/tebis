@@ -16,7 +16,7 @@ pub(super) fn build_bot_rows(bot: Option<&crate::inspect::BotInfo>) -> String {
             format!(
                 "<dt>Bot</dt><dd>{name} · <code>{id}</code> · {username}</dd>",
                 name = sanitize::escape_html(&b.first_name),
-                id = b.id,
+                id = sanitize::escape_html(&b.id),
             )
         },
     )
@@ -157,7 +157,7 @@ pub(super) fn build_notify_rows(notify: Option<&crate::inspect::NotifyInfo>) -> 
             format!(
                 "<dt>Notify chat</dt><dd><code>{chat}</code></dd>\
                  <dt>Notify socket</dt><dd><code>{sock}</code></dd>",
-                chat = n.chat_id,
+                chat = sanitize::escape_html(&n.chat_id),
                 sock = sanitize::escape_html(&n.socket_path),
             )
         },

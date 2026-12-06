@@ -1,5 +1,5 @@
 //! Inbound-notify listener (via `platform::peer_listener` — UDS on Unix,
-//! Named Pipe on Windows) + `Forwarder` sink to Telegram. Both transports
+//! Named Pipe on Windows) + `Forwarder` sink to DingTalk. Both transports
 //! share the byte cap, newline framing, drain plumbing, and tracker-spawn;
 //! see `platform::peer_listener` for the per-OS peer defense.
 
@@ -13,18 +13,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 
-use crate::audio::AudioSubsystem;
+use dingtalk_stream::DingTalkStream;
+
 use crate::bridge::typing::TypingRegistry;
-use crate::bridge::voice_pref::VoicePref;
-use crate::metrics::Metrics;
-use crate::telegram::TelegramClient;
 
 pub struct NotifyConfig {
     pub socket_path: PathBuf,
-    pub chat_id: i64,
+    /// DingTalk staff id that receives hook replies.
+    pub chat_id: String,
 }
 
 /// Hook wire format. `kind` renders as a `[tag]` prefix; unknown → no tag.
@@ -45,7 +42,7 @@ pub enum ForwardError {
     Delivery(String),
 }
 
-/// Test seam: production wires `TelegramForwarder`; tests inject a recorder.
+/// Test seam: production wires `DingForwarder`; tests inject a recorder.
 pub trait Forwarder: Send + Sync + 'static {
     fn forward(
         &self,
@@ -53,68 +50,29 @@ pub trait Forwarder: Send + Sync + 'static {
     ) -> impl std::future::Future<Output = Result<(), ForwardError>> + Send;
 }
 
-pub struct TelegramForwarder {
-    tg: Arc<TelegramClient>,
-    chat_id: i64,
+pub struct DingForwarder {
+    stream: Arc<DingTalkStream>,
+    staff_id: String,
     typing: Arc<TypingRegistry>,
-    /// `None` → TTS path skipped entirely.
-    tts: Option<TtsSpawn>,
 }
 
-/// Resources for spawning a detached TTS for hook-delivered replies.
-pub struct TtsSpawn {
-    pub audio: Arc<AudioSubsystem>,
-    pub voice_pref: Arc<VoicePref>,
-    pub metrics: Arc<Metrics>,
-    pub tracker: TaskTracker,
-    pub shutdown: CancellationToken,
-}
-
-impl TelegramForwarder {
-    pub fn new(
-        tg: Arc<TelegramClient>,
-        chat_id: i64,
-        typing: Arc<TypingRegistry>,
-        tts: Option<TtsSpawn>,
-    ) -> Self {
+impl DingForwarder {
+    pub fn new(stream: Arc<DingTalkStream>, staff_id: String, typing: Arc<TypingRegistry>) -> Self {
         Self {
-            tg,
-            chat_id,
+            stream,
+            staff_id,
             typing,
-            tts,
         }
     }
 }
 
-impl Forwarder for TelegramForwarder {
+impl Forwarder for DingForwarder {
     async fn forward(&self, payload: Payload) -> Result<(), ForwardError> {
-        let body = format::body(&payload);
-        // Cancel typing first; otherwise the 4 s sendChatAction refresh
-        // can re-fire *after* the reply lands and clients flash "typing…".
-        self.typing.cancel(self.chat_id);
-        self.tg
-            .send_message(self.chat_id, &body)
+        let body = crate::bridge::strip_html_for_tts(&format::body(&payload));
+        self.typing.cancel(&self.staff_id);
+        crate::dingtalk::Outbound::to_staff(self.stream.clone(), self.staff_id.clone())
+            .send_plain(&body)
             .await
-            .map_err(|e| ForwardError::Delivery(e.to_string()))?;
-
-        // Mirror the synchronous `Response::Text` TTS path for hook replies.
-        if let Some(tts) = self.tts.as_ref() {
-            let was_voice = tts.voice_pref.last_was_voice(self.chat_id);
-            if tts.audio.should_tts_reply(was_voice) {
-                let tg = self.tg.clone();
-                let metrics = tts.metrics.clone();
-                let audio = tts.audio.clone();
-                let shutdown = tts.shutdown.clone();
-                let chat_id = self.chat_id;
-                let body_copy = body.clone();
-                tts.tracker.spawn(async move {
-                    crate::bridge::synthesize_and_send_voice_detached(
-                        &tg, &metrics, &audio, &shutdown, chat_id, &body_copy,
-                    )
-                    .await;
-                });
-            }
-        }
-        Ok(())
+            .map_err(ForwardError::Delivery)
     }
 }

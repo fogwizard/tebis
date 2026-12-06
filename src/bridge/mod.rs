@@ -1,10 +1,13 @@
 //! Per-message behavior: parse → execute → reply.
 
+mod dingtalk_in;
 pub mod handler;
 pub mod session;
 mod tts_validation;
 pub mod typing;
 pub mod voice_pref;
+
+pub use dingtalk_in::RobotHandler;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,22 +21,13 @@ use typing::TypingRegistry;
 use voice_pref::VoicePref;
 
 use crate::audio::AudioSubsystem;
+use crate::dingtalk::Outbound;
 use crate::metrics::Metrics;
 use crate::platform::multiplexer::Mux;
 use crate::sanitize;
-use crate::telegram::TelegramClient;
-
-pub enum Payload {
-    Text(String),
-    Voice {
-        file_id: String,
-        duration_sec: u32,
-        size_bytes: Option<u32>,
-    },
-}
 
 pub struct HandlerContext {
-    pub tg: Arc<TelegramClient>,
+    pub reply: Outbound,
     pub tmux: Arc<Mux>,
     pub session: Arc<SessionState>,
     pub started_at: Instant,
@@ -49,48 +43,15 @@ pub struct HandlerContext {
     pub voice_pref: Arc<VoicePref>,
 }
 
-pub async fn handle_update(ctx: HandlerContext, chat_id: i64, message_id: i64, payload: Payload) {
+pub async fn handle_update(ctx: HandlerContext, staff_id: String, text: String) {
     let handler_start = Instant::now();
     ctx.metrics.record_update_received();
 
-    // Fire typing up-front so every reply path inherits an active animation.
-    // Faster paths (`Response::Text`/`ReactSuccess`) cancel before sending so
-    // the 4 s refresh can't flash typing after the message lands.
-    ctx.typing.start(
-        &ctx.tracker,
-        ctx.tg.clone(),
-        chat_id,
-        SEND_TYPING_CAP,
-        &ctx.shutdown,
-    );
-
-    let inbound_was_voice = matches!(payload, Payload::Voice { .. });
-    ctx.voice_pref.set(chat_id, inbound_was_voice);
-    let text = match payload {
-        Payload::Text(t) => t,
-        Payload::Voice {
-            file_id,
-            duration_sec,
-            size_bytes,
-        } => {
-            ctx.metrics.record_voice_received();
-            match transcribe_voice(&ctx, chat_id, &file_id, duration_sec, size_bytes).await {
-                Ok(t) => t,
-                Err(reply) => {
-                    let body = sanitize::escape_html(&reply);
-                    ctx.typing.cancel(chat_id);
-                    if let Err(e) = ctx.tg.send_message(chat_id, &body).await {
-                        ctx.metrics.record_handler_error();
-                        tracing::error!(err = %e, "Failed to send voice-error reply");
-                    }
-                    let duration_ms =
-                        u64::try_from(handler_start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                    ctx.metrics.record_handler_completed(duration_ms);
-                    return;
-                }
-            }
-        }
-    };
+    // DingTalk has no typing API. The registry still caps in-flight work
+    // so a late hook reply can cancel the previous turn's marker.
+    ctx.typing
+        .start(&ctx.tracker, &staff_id, SEND_TYPING_CAP, &ctx.shutdown);
+    ctx.voice_pref.set(&staff_id, false);
 
     let cmd = handler::parse(&text);
 
@@ -107,50 +68,31 @@ pub async fn handle_update(ctx: HandlerContext, chat_id: i64, message_id: i64, p
 
     match response {
         Response::Text(body) => {
-            ctx.typing.cancel(chat_id);
-            let send_ok = match ctx.tg.send_message(chat_id, &body).await {
-                Ok(_) => true,
-                Err(e) => {
-                    ctx.metrics.record_handler_error();
-                    tracing::error!(err = %e, "Failed to send response");
-                    false
-                }
-            };
-            if send_ok
-                && let Some(audio) = ctx.audio.as_ref()
-                && audio.should_tts_reply(inbound_was_voice)
-            {
-                let tg = ctx.tg.clone();
-                let metrics = ctx.metrics.clone();
-                let audio = audio.clone();
-                let shutdown = ctx.shutdown.clone();
-                ctx.tracker.spawn(async move {
-                    synthesize_and_send_voice_detached(
-                        &tg, &metrics, &audio, &shutdown, chat_id, &body,
-                    )
-                    .await;
-                });
+            ctx.typing.cancel(&staff_id);
+            let plain = strip_html_for_tts(&body);
+            if let Err(e) = ctx.reply.send_plain(&plain).await {
+                ctx.metrics.record_handler_error();
+                tracing::error!(err = %e, "Failed to send response");
             }
         }
         Response::ReactSuccess => {
-            ctx.typing.cancel(chat_id);
-            react_ok(&ctx, chat_id, message_id).await;
+            ctx.typing.cancel(&staff_id);
+            if let Err(e) = ctx.reply.send_plain("ok").await {
+                ctx.metrics.record_handler_error();
+                tracing::warn!(err = %e, "Failed to send acknowledgement");
+            }
         }
-        Response::Sent { session: _ } => {
-            // Hooks deliver the reply asynchronously; typing stays live until
-            // the forwarder cancels it (or `SEND_TYPING_CAP` elapses).
+        Response::Sent { session } => {
+            // Agent sessions: the hook forwarder sends the reply. A shell
+            // has nothing to push, so snapshot the pane instead.
+            if !ctx.session.replies_via_hooks(&session) {
+                reply_with_pane(&ctx, &staff_id, &session).await;
+            }
         }
     }
 
     let duration_ms = u64::try_from(handler_start.elapsed().as_millis()).unwrap_or(u64::MAX);
     ctx.metrics.record_handler_completed(duration_ms);
-}
-
-async fn react_ok(ctx: &HandlerContext, chat_id: i64, message_id: i64) {
-    if let Err(e) = ctx.tg.set_message_reaction(chat_id, message_id, "👍").await {
-        ctx.metrics.record_handler_error();
-        tracing::warn!(err = %e, "Failed to set reaction");
-    }
 }
 
 /// `/tts` verb dispatcher. Mutative verbs write env + trigger graceful restart.
@@ -261,183 +203,9 @@ fn switch_tts_backend(ctx: &HandlerContext, value: &str) -> Response {
     Response::Text(msg)
 }
 
-/// Cap transcript bytes fed into `parse` so long voice
-/// notes can't bypass text-size limits.
-const MAX_TRANSCRIPT_BYTES: usize = 4000;
-
-const PCM_SAMPLE_RATE: usize = 16_000;
-
-/// Never log transcript text (secrets can land there too).
-async fn transcribe_voice(
-    ctx: &HandlerContext,
-    chat_id: i64,
-    file_id: &str,
-    duration_sec: u32,
-    size_bytes: Option<u32>,
-) -> Result<String, String> {
-    use crate::audio::codec;
-
-    let Some(audio) = ctx.audio.as_ref() else {
-        return Err(
-            "Voice messages aren't enabled. Set TELEGRAM_STT=on and restart tebis.".to_string(),
-        );
-    };
-    let Some(limits) = audio.stt_limits() else {
-        return Err("Voice transcription is unavailable right now.".to_string());
-    };
-
-    if duration_sec > limits.max_duration_sec {
-        return Err(format!(
-            "Voice message is too long ({duration}s > {cap}s cap). Send a shorter clip or raise TELEGRAM_STT_MAX_DURATION_SEC.",
-            duration = duration_sec,
-            cap = limits.max_duration_sec,
-        ));
-    }
-    if let Some(bytes) = size_bytes
-        && bytes > limits.max_bytes
-    {
-        return Err(format!(
-            "Voice file is too large ({bytes} B > {cap} B cap). Raise TELEGRAM_STT_MAX_BYTES to accept it.",
-            cap = limits.max_bytes,
-        ));
-    }
-
-    let file = ctx
-        .tg
-        .get_file(file_id)
-        .await
-        .map_err(|e| format!("Could not fetch voice file: {e}"))?;
-    let Some(path) = file.file_path else {
-        return Err(
-            "Voice file expired on Telegram's side (>1 h since upload). Resend it.".to_string(),
-        );
-    };
-
-    let oga_bytes = ctx
-        .tg
-        .download_file(&path)
-        .await
-        .map_err(|e| format!("Voice download failed: {e}"))?;
-
-    let actual_bytes = u32::try_from(oga_bytes.len()).unwrap_or(u32::MAX);
-    if actual_bytes > limits.max_bytes {
-        return Err(format!(
-            "Voice file is too large ({actual} B > {cap} B cap). Raise TELEGRAM_STT_MAX_BYTES to accept it.",
-            actual = actual_bytes,
-            cap = limits.max_bytes,
-        ));
-    }
-
-    tracing::debug!(
-        chat_id,
-        oga_bytes = oga_bytes.len(),
-        duration_sec,
-        "Voice downloaded"
-    );
-
-    // ×2 sample budget covers Opus preskip + trailing silence whisper ignores.
-    let max_samples = (limits.max_duration_sec as usize)
-        .saturating_mul(16_000)
-        .saturating_mul(2);
-    let pcm = codec::decode_opus_to_pcm16k(&oga_bytes, max_samples).map_err(|e| {
-        ctx.metrics.record_stt_failure();
-        format!("Voice decode failed: {e}. Tebis only accepts OGG/Opus voice notes — music files in other formats aren't supported.")
-    })?;
-
-    let actual_duration_sec = u32::try_from(pcm.len() / PCM_SAMPLE_RATE).unwrap_or(u32::MAX);
-    if actual_duration_sec > limits.max_duration_sec {
-        return Err(format!(
-            "Voice message is longer than claimed ({actual}s decoded > {cap}s cap).",
-            actual = actual_duration_sec,
-            cap = limits.max_duration_sec,
-        ));
-    }
-
-    let language = audio.stt_language().unwrap_or("");
-    let transcription = audio.transcribe(&pcm, language).await.map_err(|e| {
-        ctx.metrics.record_stt_failure();
-        format!("Transcription failed: {e}")
-    })?;
-
-    let mut text = transcription.text;
-    // whisper.cpp emits `[BLANK_AUDIO]`/`[Music]`/`(silence)` when no speech.
-    let trimmed = text.trim();
-    let is_silence_token = trimmed.is_empty()
-        || trimmed.starts_with('[')
-        || trimmed.starts_with('(')
-        || trimmed.eq_ignore_ascii_case("silence");
-    if is_silence_token {
-        return Err("Could not transcribe voice message (no speech detected).".to_string());
-    }
-    if text.len() > MAX_TRANSCRIPT_BYTES {
-        let mut end = MAX_TRANSCRIPT_BYTES;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
-
-    tracing::debug!(
-        chat_id,
-        duration_ms = transcription.duration_ms,
-        transcript_bytes = text.len(),
-        "Transcription complete"
-    );
-    ctx.metrics.record_stt_success(transcription.duration_ms);
-    Ok(text)
-}
-
-pub(crate) async fn synthesize_and_send_voice_detached(
-    tg: &crate::telegram::TelegramClient,
-    metrics: &crate::metrics::Metrics,
-    audio: &crate::audio::AudioSubsystem,
-    shutdown: &tokio_util::sync::CancellationToken,
-    chat_id: i64,
-    body: &str,
-) {
-    let plain = strip_html_for_tts(body);
-    if plain.trim().is_empty() {
-        return;
-    }
-    let synth_start = std::time::Instant::now();
-    // Race synthesize against shutdown so TTS can't keep the bridge alive
-    // past the drain window. The text reply was already sent.
-    let synth_result = tokio::select! {
-        biased;
-        () = shutdown.cancelled() => {
-            tracing::debug!("shutdown observed before TTS synthesis; skipping voice reply");
-            return;
-        }
-        res = audio.synthesize(&plain) => res,
-    };
-    let (voice_bytes, duration_sec) = match synth_result {
-        Ok(pair) => pair,
-        Err(e) => {
-            metrics.record_tts_failure();
-            tracing::warn!(err = %e, "TTS synthesis failed; text reply already sent");
-            return;
-        }
-    };
-    let synth_ms = u64::try_from(synth_start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let send_result = tokio::select! {
-        biased;
-        () = shutdown.cancelled() => {
-            tracing::debug!("shutdown observed before sendVoice; skipping voice reply");
-            return;
-        }
-        res = tg.send_voice(chat_id, voice_bytes, Some(duration_sec)) => res,
-    };
-    if let Err(e) = send_result {
-        metrics.record_tts_failure();
-        tracing::warn!(err = %e, "sendVoice failed; text reply already sent");
-        return;
-    }
-    metrics.record_tts_success(synth_ms);
-}
-
 /// Strip `<pre>`/`<code>` wrappers and decode entities from `escape_html`. Sentinel-swap
 /// `&amp;` to avoid double-decoding inputs like `&amp;lt;` (must stay `&lt;`, not `<`).
-fn strip_html_for_tts(body: &str) -> String {
+pub(crate) fn strip_html_for_tts(body: &str) -> String {
     let no_tags = body
         .replace("<pre>", "")
         .replace("</pre>", "")
@@ -475,9 +243,52 @@ fn platform_service_name() -> &'static str {
 
 const SEND_TYPING_CAP: std::time::Duration = std::time::Duration::from_secs(45);
 
+/// Shell needs a moment after Enter before `capture-pane` sees the output.
+const PANE_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
+
+async fn reply_with_pane(ctx: &HandlerContext, staff_id: &str, session: &str) {
+    tokio::time::sleep(PANE_SETTLE).await;
+    let body = match ctx.tmux.capture_pane(session).await {
+        Ok(text) => tail_plain(&text),
+        Err(e) => format!("capture failed: {e}"),
+    };
+    ctx.typing.cancel(staff_id);
+    if let Err(e) = ctx.reply.send_plain(&body).await {
+        ctx.metrics.record_handler_error();
+        tracing::error!(err = %e, session, "Failed to send pane");
+    }
+}
+
+/// Keep the end of the pane. The latest prompt and command output sit there.
+fn tail_plain(text: &str) -> String {
+    const MAX: usize = 3500;
+    let text = text.trim_end().replace('\r', "");
+    if text.is_empty() {
+        return "(pane is empty)".to_string();
+    }
+    if text.len() <= MAX {
+        return text;
+    }
+    let start = text.floor_char_boundary(text.len() - MAX);
+    let cut = text[start..].trim_start_matches(|c| c != '\n');
+    let cut = cut.trim_start_matches('\n');
+    format!("…\n{cut}")
+}
+
 #[cfg(test)]
 mod strip_html_tests {
-    use super::strip_html_for_tts;
+    use super::{strip_html_for_tts, tail_plain};
+
+    #[test]
+    fn tail_plain_keeps_short_panes_and_the_end_of_long_ones() {
+        assert_eq!(tail_plain("  \n"), "(pane is empty)");
+        assert_eq!(tail_plain("dir\r\nPS>"), "dir\nPS>");
+        let long = format!("{}\nPROMPT", "x".repeat(4000));
+        let tailed = tail_plain(&long);
+        assert!(tailed.starts_with("…\n"));
+        assert!(tailed.ends_with("PROMPT"));
+        assert!(tailed.len() < 4000);
+    }
 
     #[test]
     fn strips_pre_and_code_tags() {

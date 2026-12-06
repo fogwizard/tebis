@@ -27,7 +27,7 @@ pub(super) fn build_settings_section(snapshot: &Snapshot) -> String {
   <div class="settings-row">
     <label>
       <div>Long-poll timeout</div>
-      <div class="hint">Seconds tebis waits for Telegram updates per request. 1–900.</div>
+      <div class="hint">Kept for compatibility. The DingTalk stream does not long-poll. 1–900.</div>
     </label>
     <input type="number" name="poll_timeout" min="1" max="900" value="{poll}" required>
   </div>

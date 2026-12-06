@@ -6,7 +6,7 @@ want to tune Tebis after setup.
 | Platform | Config file |
 | --- | --- |
 | macOS, Linux | `~/.config/tebis/env` |
-| Windows | `%APPDATA%\tebis\env` |
+| Windows | `%APPDATA%\tebis\config\env` |
 
 After changing the file, restart Tebis:
 
@@ -20,8 +20,10 @@ See [`.env.example`](../.env.example) for a copy-paste starting point.
 
 | Variable | Meaning |
 | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | Token from `@BotFather` |
-| `TELEGRAM_ALLOWED_USER` | Your numeric Telegram user ID |
+| `DINGTALK_CLIENT_ID` | DingTalk app client id (AppKey) |
+| `DINGTALK_CLIENT_SECRET` | DingTalk app client secret |
+| `DINGTALK_APP_ID` | Optional. Console app id. Unset: the banner shows `(unset)`. Stream login uses the client id |
+| `DINGTALK_ALLOWED_STAFF_ID` | Optional. Your staff id. Unset: the robot replies with the id and does not run commands |
 
 ## Session access
 

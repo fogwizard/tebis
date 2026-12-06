@@ -1,4 +1,4 @@
-//! Step 2 — numeric Telegram user id prompt.
+//! Step 2 — optional DingTalk staff id. Empty leaves the bot unlocked-but-inert.
 
 use anyhow::{Context, Result};
 use console::style;
@@ -7,35 +7,41 @@ use dialoguer::theme::ColorfulTheme;
 
 use super::super::ui;
 
-pub(in crate::setup) fn step_user_id(theme: &ColorfulTheme, existing: Option<i64>) -> Result<i64> {
-    ui::step_header(2, "Lock the bot to your user id");
+pub(in crate::setup) fn step_user_id(
+    theme: &ColorfulTheme,
+    existing: Option<&str>,
+) -> Result<Option<String>> {
+    ui::step_header(2, "Lock the robot to your staff id");
     println!(
-        "Telegram bots are {} — anyone who discovers yours can DM it.",
-        style("public by default").bold(),
+        "DingTalk nicks can change, so tebis trusts only {}.",
+        style("senderStaffId").bold(),
     );
-    println!("tebis only reacts to messages from your numeric user id; every");
-    println!("other sender is silently dropped. This is the primary lockdown.");
-    println!();
-    println!(
-        "DM {} (blue checkmark), tap {}. It replies with a line like:",
-        style("@userinfobot").cyan().bold(),
-        style("Start").bold(),
-    );
-    println!();
-    println!("    {}", style("Id: 12345678").dim().italic());
+    println!("Leave this blank for now. The robot replies with your staff id");
+    println!("the first time you message it, and ignores the command.");
     println!();
 
-    let mut prompt = Input::<i64>::with_theme(theme)
-        .with_prompt("Your numeric Telegram id")
-        .validate_with(|n: &i64| -> std::result::Result<(), &'static str> {
-            if *n > 0 {
-                Ok(())
+    let mut prompt = Input::<String>::with_theme(theme)
+        .with_prompt("Staff id (empty to skip)")
+        .allow_empty(true)
+        .validate_with(|s: &String| -> std::result::Result<(), &'static str> {
+            let s = s.trim();
+            if s.is_empty() {
+                return Ok(());
+            }
+            if s.chars().any(char::is_whitespace) || s.len() > 128 {
+                Err("one id, at most 128 characters, no spaces")
             } else {
-                Err("must be a positive integer")
+                Ok(())
             }
         });
-    if let Some(n) = existing.filter(|&n| n > 0) {
-        prompt = prompt.default(n);
+    if let Some(id) = existing.filter(|s| !s.is_empty()) {
+        prompt = prompt.default(id.to_string());
     }
-    prompt.interact_text().context("prompt: user id")
+    let value = prompt.interact_text().context("prompt: staff id")?;
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(value))
+    }
 }

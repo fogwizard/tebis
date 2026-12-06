@@ -77,11 +77,11 @@ async fn main() -> Result<()> {
             "demo-host".to_string(),
             "3.4".to_string(),
             12_345,
-            1_234_567_890_i64,
+            "166501234".to_string(),
             Some(inspect::BotInfo {
-                id: 9_876_543_210,
-                first_name: "Demo Bridge".into(),
-                username: Some("demo_bridge_bot".into()),
+                id: "dingexampleid01".into(),
+                first_name: "telegram".into(),
+                username: Some("telegram".into()),
             }),
             Some(inspect::AutostartInfo {
                 session: "claude-code".into(),
@@ -90,7 +90,7 @@ async fn main() -> Result<()> {
             }),
             Some(inspect::NotifyInfo {
                 socket_path: "/run/user/1000/tebis.sock".into(),
-                chat_id: 1_234_567_890,
+                chat_id: "166501234".into(),
             }),
         )
     } else {
@@ -98,7 +98,7 @@ async fn main() -> Result<()> {
             inspect::hostname(),
             inspect::tmux_version().await,
             std::process::id(),
-            0,
+            String::new(),
             None,
             None,
             None,
@@ -113,7 +113,7 @@ async fn main() -> Result<()> {
             tmux_version: tmux_ver,
         },
         bot: bot_info,
-        allowed_user_id: allowed_user,
+        allowed_staff_id: allowed_user,
         allowed_sessions: allowlist,
         poll_timeout: 30,
         autostart: autostart_info,
