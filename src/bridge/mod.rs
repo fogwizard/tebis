@@ -153,8 +153,8 @@ fn handle_tts_command(ctx: &HandlerContext, v: &handler::TtsVerb) -> Response {
 fn switch_tts_backend(ctx: &HandlerContext, value: &str) -> Response {
     let Some(env_path) = ctx.env_file_path.as_ref() else {
         return Response::Text(format!(
-            "Can't switch TTS at runtime: BRIDGE_ENV_FILE isn't set. \
-             Set it in the service environment ({}) and restart tebis.",
+            "Can't switch TTS at runtime: no env file path. \
+             Start tebis from the directory that contains `env`, or set BRIDGE_ENV_FILE ({}).",
             platform_service_name(),
         ));
     };

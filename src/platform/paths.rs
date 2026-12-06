@@ -8,7 +8,7 @@
 //! |---------------------|--------------------------------------------------|---------------------------------|------------------------------------------|
 //! | `config_dir`        | `$XDG_CONFIG_HOME/tebis` or `~/.config/tebis`    | `~/.config/tebis`               | `%APPDATA%\tebis`                        |
 //! | `data_dir`          | `$XDG_DATA_HOME/tebis` or `~/.local/share/tebis` | `~/.local/share/tebis`          | `%LOCALAPPDATA%\tebis`                   |
-//! | `env_file_path`     | `<config_dir>/env`                               | `<config_dir>/env`              | `<config_dir>\env`                       |
+//! | `env_file_path`     | `./env` in the working directory (or `BRIDGE_ENV_FILE`) | same | same |
 //! | `lock_file_path`    | `$XDG_RUNTIME_DIR/tebis.lock` or `/tmp/tebis-$USER.lock` | `/tmp/tebis-$USER.lock` | `%LOCALAPPDATA%\tebis\run\tebis.lock`    |
 //! | `notify_address`    | `$XDG_RUNTIME_DIR/tebis.sock` or `/tmp/tebis-$USER.sock` | `/tmp/tebis-$USER.sock` | `\\.\pipe\tebis-<user>-notify` (pipe name) |
 //! | `models_dir`        | `<data_dir>/models`                              | `<data_dir>/models`             | `<data_dir>\models`                      |
@@ -153,11 +153,20 @@ pub use unix::{config_dir, data_dir, lock_file_path, notify_address};
 #[cfg(windows)]
 pub use windows::{config_dir, data_dir, lock_file_path, notify_address};
 
-/// `<config_dir>/env` — the canonical tebis env file (`KEY=VAL` pairs,
-/// owner-only permissions, written through
-/// [`super::secure_file::atomic_write_private`]).
+/// `./env` in the process working directory. `BRIDGE_ENV_FILE` overrides
+/// that when it is already set. Secrets stay in this file, not in source.
 pub fn env_file_path() -> Result<PathBuf> {
-    Ok(config_dir()?.join("env"))
+    if let Some(root) = test_override() {
+        return Ok(root.join("config").join("env"));
+    }
+    if let Ok(explicit) = std::env::var("BRIDGE_ENV_FILE")
+        && !explicit.is_empty()
+    {
+        return Ok(PathBuf::from(explicit));
+    }
+    Ok(std::env::current_dir()
+        .context("current directory")?
+        .join("env"))
 }
 
 /// `<data_dir>/models` — cached model files (Whisper, future Kokoro).

@@ -5,8 +5,10 @@ want to tune Tebis after setup.
 
 | Platform | Config file |
 | --- | --- |
-| macOS, Linux | `~/.config/tebis/env` |
-| Windows | `%APPDATA%\tebis\config\env` |
+| Every OS | `./env` in the directory you start tebis from |
+
+`BRIDGE_ENV_FILE` overrides that path. The file is gitignored. Copy
+[`.env.example`](../.env.example) to `env` and fill in the DingTalk values.
 
 After changing the file, restart Tebis:
 

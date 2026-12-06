@@ -65,7 +65,7 @@ Optional env:
   NOTIFY_CHAT_ID                Chat id for agent hook replies
   NOTIFY_SOCKET_PATH            Local notification socket path on Unix
   INSPECT_PORT                  Local control dashboard on 127.0.0.1:<port>
-  BRIDGE_ENV_FILE               Env file path (enables dashboard Settings edits)
+  BRIDGE_ENV_FILE               Override the env file path (default: ./env)
   TELEGRAM_AUTOREPLY            `off` to disable terminal-output auto-reply
   TELEGRAM_HOOKS_MODE           `auto` to auto-install agent hooks at autostart
   TELEGRAM_NOTIFY               `off` to disable local hook notifications
@@ -431,7 +431,7 @@ async fn run_bridge() -> Result<()> {
                     .collect(),
             },
             voice: voice_info,
-            env_file: env::var("BRIDGE_ENV_FILE").ok(),
+            env_file: setup::env_file_path().ok().map(|p| p.display().to_string()),
         }))
     } else {
         None
@@ -493,7 +493,7 @@ async fn run_bridge() -> Result<()> {
         tracker: tracker.clone(),
         shutdown: shutdown.clone(),
         audio: audio.clone(),
-        env_file_path: env::var("BRIDGE_ENV_FILE").ok().map(std::path::PathBuf::from),
+        env_file_path: setup::env_file_path().ok(),
         typing: typing.clone(),
         voice_pref: voice_pref.clone(),
     });

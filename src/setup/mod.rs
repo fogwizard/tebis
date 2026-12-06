@@ -215,7 +215,6 @@ pub fn run() -> Result<Next> {
         hooks_mode,
         voice.as_ref(),
         tts.as_ref(),
-        &env_path,
     );
     if !extras.is_empty() {
         content.push_str("\n# Additional settings preserved from the previous env file.\n");
@@ -309,7 +308,6 @@ fn build_env_file(
     hooks_mode: HooksChoice,
     voice: Option<&VoiceChoice>,
     tts: Option<&TtsChoice>,
-    env_path: &Path,
 ) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -366,8 +364,7 @@ fn build_env_file(
     if let Some(port) = inspect_port {
         out.push_str("\n# Local HTML control dashboard (loopback only).\n");
         let _ = writeln!(out, "INSPECT_PORT={port}");
-        out.push_str("# Enables the Settings-edit form on the dashboard.\n");
-        let _ = writeln!(out, "BRIDGE_ENV_FILE={}", env_path.display());
+        out.push_str("# The dashboard edits this same ./env file.\n");
     }
 
     if let Some(v) = voice {
