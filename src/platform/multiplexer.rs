@@ -197,7 +197,7 @@ impl Mux {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            if stderr.contains("no server running") || stderr.contains("no sessions") {
+            if indicates_no_server(&stderr) || stderr.contains("no sessions") {
                 return Ok(Vec::new());
             }
             return Err(MuxError::CommandFailed {
@@ -370,8 +370,15 @@ pub fn is_valid_session_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
+/// tmux 3.2+ says `error connecting to <socket>` when the socket is gone.
+/// Older tmux and psmux say `no server running`.
+fn indicates_no_server(stderr: &str) -> bool {
+    let stderr_lc = stderr.to_ascii_lowercase();
+    stderr_lc.contains("no server running") || stderr_lc.contains("error connecting to")
+}
+
 /// `send-keys` says "can't find pane"; others say "can't find session".
-/// Both fold into `NotFound`.
+/// A dead server folds in too, so stale-target recovery can reprovision.
 fn classify_status(output: &std::process::Output, op: &'static str, session: &str) -> Result<()> {
     if output.status.success() {
         return Ok(());
@@ -383,10 +390,7 @@ fn classify_status(output: &std::process::Output, op: &'static str, session: &st
         || stderr_lc.contains("can't find pane")
         || stderr_lc.contains("session not found")
         || stderr_lc.contains("no such session")
-        // psmux's send-keys / capture-pane phrase NotFound as
-        // "psmux: no server running on session 'X'". Fold it here so
-        // stale-target recovery fires on Windows too.
-        || stderr_lc.contains("no server running on")
+        || indicates_no_server(&stderr_lc)
     {
         return Err(MuxError::NotFound(session.to_string()));
     }
@@ -461,6 +465,22 @@ mod tests {
         let out = fake_output(1, "can't find pane: demo\n");
         let err = classify_status(&out, "send-keys", "demo").unwrap_err();
         assert!(matches!(err, MuxError::NotFound(_)));
+    }
+
+    #[test]
+    fn classify_recognizes_tmux_socket_missing() {
+        let out = fake_output(
+            1,
+            "error connecting to /tmp/tmux-1000/default (No such file or directory)\n",
+        );
+        let err = classify_status(&out, "send-keys", "demo").unwrap_err();
+        assert!(matches!(err, MuxError::NotFound(ref s) if s == "demo"));
+        assert!(indicates_no_server(
+            "error connecting to /tmp/tmux-1000/default (No such file or directory)"
+        ));
+        assert!(indicates_no_server(
+            "no server running on /tmp/tmux-1000/default"
+        ));
     }
 
     #[test]
