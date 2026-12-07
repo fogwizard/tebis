@@ -1,19 +1,19 @@
 //! DingTalk Stream transport. The socket, ACK, and token refresh live in
 //! `dingtalk-stream-sdk`. This module turns one callback into a reply target.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
+use dingtalk_stream::DingTalkStream;
 use dingtalk_stream::frames::down_message::callback_message::{
     CallbackMessage, Conversation, MessagePayload, RichTextItem,
 };
+use dingtalk_stream::frames::up_message::MessageContent;
 use dingtalk_stream::frames::up_message::callback_message::{WebhookMessage, WebhookMessageAt};
 use dingtalk_stream::frames::up_message::robot_message::{RobotGroupMessage, RobotPrivateMessage};
-use dingtalk_stream::frames::up_message::MessageContent;
 use dingtalk_stream::frames::{DingTalkGroupConversationId, DingTalkUserId};
 use dingtalk_stream::handlers::{LifecycleEvent, LifecycleListener};
-use dingtalk_stream::DingTalkStream;
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
@@ -185,11 +185,7 @@ pub struct TraceLife {
 
 #[async_trait]
 impl LifecycleListener for TraceLife {
-    async fn on_event<'a>(
-        &self,
-        _client: Arc<DingTalkStream>,
-        event: LifecycleEvent<'a>,
-    ) {
+    async fn on_event<'a>(&self, _client: Arc<DingTalkStream>, event: LifecycleEvent<'a>) {
         match event {
             LifecycleEvent::Connected { .. } => {
                 tracing::info!("DingTalk stream connected");
@@ -220,7 +216,10 @@ mod tests {
 
     #[test]
     fn strips_robot_mention() {
-        assert_eq!(normalize_command("  @telegram /help  ", "telegram"), "/help");
+        assert_eq!(
+            normalize_command("  @telegram /help  ", "telegram"),
+            "/help"
+        );
         assert_eq!(normalize_command("hello", "telegram"), "hello");
     }
 }

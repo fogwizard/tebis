@@ -110,7 +110,10 @@ pub fn uninstall(purge_flag: bool) -> Result<()> {
         let manifest_must_survive = hooks.is_partial();
 
         let bin = installed_binary_path().ok();
-        let install_dir = bin.as_deref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let install_dir = bin
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf);
         // The whole config dir, not just the env file — APPDATA\tebis\
         // contains the env file plus any future per-user state.
         let config = crate::platform::paths::config_dir().ok();

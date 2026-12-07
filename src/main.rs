@@ -9,14 +9,12 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing_subscriber::EnvFilter;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tebis::bridge::session;
 use tebis::platform::multiplexer as mux;
 use tebis::platform::signal::shutdown_signal;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use tebis::{
-    audio, bridge, config, hooks_cli, inspect, lockfile, metrics, notify, service, setup,
-};
+use tebis::{audio, bridge, config, hooks_cli, inspect, lockfile, metrics, notify, service, setup};
 
 const HELP: &str = "\
 tebis - DingTalk to local terminal bridge
@@ -289,14 +287,9 @@ async fn run_bridge() -> Result<()> {
 
     // Pin HTTP/TLS crates at warn — bot tokens live in request URLs.
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| {
-                    EnvFilter::new(
-                        "info,hyper=warn,hyper_util=warn,rustls=warn,dingtalk_stream=warn",
-                    )
-                }),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::new("info,hyper=warn,hyper_util=warn,rustls=warn,dingtalk_stream=warn")
+        }))
         .with_target(false)
         .init();
 
@@ -515,10 +508,7 @@ async fn run_bridge() -> Result<()> {
     }))
     .await;
     let stream = Arc::new(stream);
-    let (stream, stream_task) = stream
-        .start()
-        .await
-        .context("starting DingTalk stream")?;
+    let (stream, stream_task) = stream.start().await.context("starting DingTalk stream")?;
 
     if let Some(n) = config.notify {
         let forwarder = Arc::new(notify::DingForwarder::new(

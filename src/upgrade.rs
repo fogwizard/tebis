@@ -27,8 +27,7 @@ use ring::digest::{Context as Sha256Ctx, SHA256};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-const RELEASES_URL: &str =
-    "https://api.github.com/repos/johnkozaris/tebis/releases/latest";
+const RELEASES_URL: &str = "https://api.github.com/repos/johnkozaris/tebis/releases/latest";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB hard cap
@@ -51,10 +50,7 @@ struct ReleaseAsset {
 /// service after a successful upgrade.
 pub async fn run(restart: bool) -> Result<()> {
     println!();
-    println!(
-        "{}  Checking for tebis updates…",
-        style("▶").cyan().bold()
-    );
+    println!("{}  Checking for tebis updates…", style("▶").cyan().bold());
 
     let target = current_target().ok_or_else(|| {
         anyhow!(
@@ -148,7 +144,10 @@ pub async fn run(restart: bool) -> Result<()> {
         current_exe.display()
     );
     crate::platform::binary_replace::atomic_replace(&tmp, &current_exe)?;
-    println!("{}  Binary updated to v{latest}.", style("✓").green().bold());
+    println!(
+        "{}  Binary updated to v{latest}.",
+        style("✓").green().bold()
+    );
 
     if restart {
         println!();
@@ -195,9 +194,7 @@ async fn fetch_latest(client: &reqwest::Client) -> Result<Release> {
         .context("GET releases/latest")?;
     let status = res.status();
     if status == reqwest::StatusCode::NOT_FOUND {
-        bail!(
-            "no published releases yet — visit https://github.com/johnkozaris/tebis/releases"
-        );
+        bail!("no published releases yet — visit https://github.com/johnkozaris/tebis/releases");
     }
     if !status.is_success() {
         bail!(
@@ -251,12 +248,9 @@ async fn download_to_file(
     if let Some(len) = res.content_length()
         && len > MAX_BINARY_BYTES
     {
-        bail!(
-            "advertised size {len} exceeds {MAX_BINARY_BYTES} cap — refusing to download"
-        );
+        bail!("advertised size {len} exceeds {MAX_BINARY_BYTES} cap — refusing to download");
     }
-    let mut file = fs::File::create(dst)
-        .with_context(|| format!("creating {}", dst.display()))?;
+    let mut file = fs::File::create(dst).with_context(|| format!("creating {}", dst.display()))?;
     let mut hasher = Sha256Ctx::new(&SHA256);
     let mut written: u64 = 0;
     loop {

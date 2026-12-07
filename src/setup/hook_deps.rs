@@ -12,10 +12,10 @@
 //! `ensure_or_offer_install` unconditionally; this module decides
 //! per-OS whether there's work to do.
 
-#[cfg(unix)]
-use anyhow::{Context, Result};
 #[cfg(not(unix))]
 use anyhow::Result;
+#[cfg(unix)]
+use anyhow::{Context, Result};
 #[cfg(unix)]
 use console::style;
 #[cfg(unix)]
@@ -76,9 +76,7 @@ pub fn ensure_or_offer_install(theme: &ColorfulTheme) -> Result<()> {
 
 #[cfg(unix)]
 mod unix {
-    use super::{
-        Confirm, ColorfulTheme, Context, EnsureOutcome, HOOK_DEPS, Result, style,
-    };
+    use super::{ColorfulTheme, Confirm, Context, EnsureOutcome, HOOK_DEPS, Result, style};
     use super::{detect_package_manager, install_argv, install_cmd_display};
     use std::process::Command;
 

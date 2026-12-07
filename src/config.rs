@@ -41,13 +41,13 @@ fn parse_toggle_env(key: &str, default: bool) -> Result<bool> {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let client_id = env::var("DINGTALK_CLIENT_ID")
-            .context("DINGTALK_CLIENT_ID env var not set")?;
+        let client_id =
+            env::var("DINGTALK_CLIENT_ID").context("DINGTALK_CLIENT_ID env var not set")?;
         if client_id.is_empty() || client_id.chars().any(char::is_whitespace) {
             bail!("DINGTALK_CLIENT_ID must be a non-empty id with no whitespace");
         }
-        let client_secret = env::var("DINGTALK_CLIENT_SECRET")
-            .context("DINGTALK_CLIENT_SECRET env var not set")?;
+        let client_secret =
+            env::var("DINGTALK_CLIENT_SECRET").context("DINGTALK_CLIENT_SECRET env var not set")?;
         if client_secret.len() < 8 || client_secret.chars().any(char::is_whitespace) {
             bail!("DINGTALK_CLIENT_SECRET is missing or malformed");
         }
@@ -423,7 +423,10 @@ fn load_notify_config(allowed_staff_id: Option<&str>) -> Result<Option<NotifyCon
         return Ok(None);
     }
 
-    let chat_id = match env::var("NOTIFY_CHAT_ID").ok().filter(|s| !s.trim().is_empty()) {
+    let chat_id = match env::var("NOTIFY_CHAT_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
         Some(s) => s.trim().to_string(),
         None => match allowed_staff_id {
             Some(s) if !s.is_empty() => s.to_string(),

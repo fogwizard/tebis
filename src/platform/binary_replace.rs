@@ -61,9 +61,7 @@ mod windows {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
 
-        use ::windows::Win32::Storage::FileSystem::{
-            MOVEFILE_REPLACE_EXISTING, MoveFileExW,
-        };
+        use ::windows::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
         use ::windows::core::PCWSTR;
 
         // Stage path: `<target>.old`. Must be on the same volume — it

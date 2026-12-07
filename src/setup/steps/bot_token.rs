@@ -78,7 +78,11 @@ pub(in crate::setup) fn step_bot_token(
     }
     let app_id = app_prompt.interact_text().context("prompt: app id")?;
     let app_id = app_id.trim().to_string();
-    let app_id = if app_id.is_empty() { None } else { Some(app_id) };
+    let app_id = if app_id.is_empty() {
+        None
+    } else {
+        Some(app_id)
+    };
     Ok(DingCreds {
         client_id,
         client_secret,
