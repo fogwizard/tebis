@@ -1,6 +1,6 @@
 # Agent hooks
 
-Agent hooks make replies faster for Claude Code and Copilot CLI.
+Agent hooks make replies faster for Claude Code, Copilot CLI, and Cursor Agent.
 
 A hook is a normal feature of those tools: the agent runs a small script when
 something important happens. Tebis installs a local script that forwards the
@@ -11,8 +11,8 @@ reading the terminal output.
 
 ## When to use hooks
 
-Use hooks if your default agent is Claude Code or Copilot CLI and you want
-completion messages to arrive promptly in Telegram.
+Use hooks if your default agent is Claude Code, Copilot CLI, or Cursor Agent
+(`agent`) and you want completion messages to arrive promptly in Telegram.
 
 You do not need hooks for basic sending, reading, or session control.
 
@@ -26,7 +26,7 @@ This writes project-local hook config for the selected project.
 ## Manage hooks manually
 
 ```sh
-tebis hooks install   [<project-dir>] [--agent claude|copilot]
+tebis hooks install   [<project-dir>] [--agent claude|copilot|agent]
 tebis hooks status    [<project-dir>]
 tebis hooks list
 tebis hooks uninstall [<project-dir>]
@@ -42,6 +42,7 @@ config file.
 | --- | --- |
 | Claude Code | Final replies, subagent replies, permission prompts |
 | Copilot CLI | Final replies, subagent replies, permission prompts |
+| Cursor Agent | “模型正在思考中” on `beforeSubmitPrompt`, then shell approval prompts, then the final reply. `stop` has no reply body, so `afterAgentResponse` stores the text |
 
 ## Safety
 

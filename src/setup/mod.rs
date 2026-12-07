@@ -352,9 +352,9 @@ fn build_env_file(
     match hooks_mode {
         HooksChoice::Auto => {
             out.push_str(
-                "\n# Install supported Claude Code or Copilot CLI hooks when the\n\
-                 # default agent starts. This usually sends replies faster than\n\
-                 # waiting for terminal output to settle.\n",
+                "\n# Install supported Claude Code, Copilot CLI, or Cursor Agent hooks\n\
+                 # when the default agent starts. This usually sends replies\n\
+                 # faster than waiting for terminal output to settle.\n",
             );
             out.push_str("TELEGRAM_HOOKS_MODE=auto\n");
         }

@@ -187,3 +187,120 @@ fn claude_user_prompt_submit_writes_hookspecificoutput_stdout() {
         );
     });
 }
+
+#[test]
+fn agent_stop_forwards_text_cached_by_after_agent_response() {
+    if !shell_tools_available() {
+        eprintln!("skipping: bash/jq/nc not on PATH");
+        return;
+    }
+    with_scratch_data_home("agent_stop", || {
+        let script = materialize(AgentKind::Agent).expect("materialize");
+        let bridge = FakeBridge::new("agent-stop");
+        let cache = std::env::temp_dir().join(format!(
+            "tebis-agent-text-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let response = r#"{"hook_event_name":"afterAgentResponse","conversation_id":"conv-1","generation_id":"gen-1","text":"shipped the parser","workspace_roots":["/tmp/proj"]}"#;
+        run_hook_with_text_dir(&script, &bridge.path, &cache, response);
+
+        let listener = bridge.listener.try_clone().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert!(
+            listener.accept().is_err(),
+            "afterAgentResponse only caches text; stop delivers it"
+        );
+
+        let stop = r#"{"hook_event_name":"stop","conversation_id":"conv-1","generation_id":"gen-1","status":"completed","session_id":"conv-1","workspace_roots":["/tmp/proj"]}"#;
+        run_hook_with_text_dir(&script, &bridge.path, &cache, stop);
+        let line = bridge.receive();
+        let (kind, text) = parse_forwarded(&line);
+        assert_eq!(kind, "stop");
+        assert_eq!(text, "shipped the parser");
+        let _ = std::fs::remove_dir_all(&cache);
+    });
+}
+
+#[test]
+fn agent_before_submit_forwards_thinking() {
+    if !shell_tools_available() {
+        eprintln!("skipping: bash/jq/nc not on PATH");
+        return;
+    }
+    with_scratch_data_home("agent_start", || {
+        let script = materialize(AgentKind::Agent).expect("materialize");
+        let bridge = FakeBridge::new("agent-start");
+        let cache = std::env::temp_dir().join(format!(
+            "tebis-agent-start-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let fixture = r#"{"hook_event_name":"beforeSubmitPrompt","prompt":"你好","cwd":"/home/fog/frigate","conversation_id":"c"}"#;
+        run_hook_with_text_dir(&script, &bridge.path, &cache, fixture);
+        let line = bridge.receive();
+        let (kind, text) = parse_forwarded(&line);
+        assert_eq!(kind, "start");
+        assert_eq!(text, "模型正在思考中");
+    });
+}
+
+#[test]
+fn agent_before_shell_forwards_the_command() {
+    if !shell_tools_available() {
+        eprintln!("skipping: bash/jq/nc not on PATH");
+        return;
+    }
+    with_scratch_data_home("agent_shell", || {
+        let script = materialize(AgentKind::Agent).expect("materialize");
+        let bridge = FakeBridge::new("agent-shell");
+        let cache = std::env::temp_dir().join(format!(
+            "tebis-agent-shell-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let fixture = r#"{"hook_event_name":"beforeShellExecution","command":"sqlite3 data/vigil.db .tables","cwd":"/home/fog/frigate","conversation_id":"c"}"#;
+        run_hook_with_text_dir(&script, &bridge.path, &cache, fixture);
+        let line = bridge.receive();
+        let (kind, text) = parse_forwarded(&line);
+        assert_eq!(kind, "permission_prompt");
+        assert!(text.contains("sqlite3 data/vigil.db .tables"), "{text}");
+        assert!(text.contains("回复 y"), "{text}");
+    });
+}
+
+fn run_hook_with_text_dir(
+    script: &std::path::Path,
+    socket: &std::path::Path,
+    text_dir: &std::path::Path,
+    stdin_fixture: &str,
+) {
+    let mut child = Command::new("bash")
+        .arg(script)
+        .env("NOTIFY_SOCKET_PATH", socket)
+        .env("TEBIS_AGENT_TEXT_DIR", text_dir)
+        .env_remove("XDG_RUNTIME_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn bash");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(stdin_fixture.as_bytes())
+        .expect("write stdin");
+    drop(child.stdin.take());
+    let status = child.wait().expect("wait bash");
+    assert!(status.success(), "hook script exited non-zero: {status:?}");
+}

@@ -84,8 +84,12 @@ pub async fn handle_update(ctx: HandlerContext, staff_id: String, text: String) 
         }
         Response::Sent { session } => {
             // Agent sessions: the hook forwarder sends the reply. A shell
-            // has nothing to push, so snapshot the pane instead.
-            if !ctx.session.replies_via_hooks(&session) {
+            // has nothing to push, so snapshot the pane instead. The Cursor
+            // Agent TUI is not that snapshot — capturing it sends box-drawing
+            // chrome back to the phone.
+            if !ctx.session.replies_via_hooks(&session)
+                && !foreground_is_cursor_agent(&ctx, &session).await
+            {
                 reply_with_pane(&ctx, &staff_id, &session).await;
             }
         }
@@ -210,7 +214,11 @@ pub(crate) fn strip_html_for_tts(body: &str) -> String {
         .replace("<pre>", "")
         .replace("</pre>", "")
         .replace("<code>", "")
-        .replace("</code>", "");
+        .replace("</code>", "")
+        .replace("<b>", "")
+        .replace("</b>", "")
+        .replace("<i>", "")
+        .replace("</i>", "");
     let step1 = no_tags.replace("&amp;", &AMP_SENTINEL.to_string());
     let step2 = step1
         .replace("&lt;", "<")
@@ -245,6 +253,16 @@ const SEND_TYPING_CAP: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Shell needs a moment after Enter before `capture-pane` sees the output.
 const PANE_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
+
+async fn foreground_is_cursor_agent(ctx: &HandlerContext, session: &str) -> bool {
+    match ctx.tmux.foreground_command(session).await {
+        Ok(cmd) => matches!(cmd.as_str(), "agent" | "cursor-agent"),
+        Err(e) => {
+            tracing::debug!(err = %e, session, "foreground command probe failed");
+            false
+        }
+    }
+}
 
 async fn reply_with_pane(ctx: &HandlerContext, staff_id: &str, session: &str) {
     tokio::time::sleep(PANE_SETTLE).await;
@@ -296,6 +314,10 @@ mod strip_html_tests {
         assert_eq!(
             strip_html_for_tts("before <code>mid</code> after"),
             "before mid after"
+        );
+        assert_eq!(
+            strip_html_for_tts("<i>[ask]</i>\nRun <b>this</b>"),
+            "[ask]\nRun this"
         );
     }
 

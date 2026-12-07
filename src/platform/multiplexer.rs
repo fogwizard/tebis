@@ -265,6 +265,24 @@ impl Mux {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    /// Foreground process name in the session's first pane (`node`, `agent`, …).
+    pub async fn foreground_command(&self, session: &str) -> Result<String> {
+        let slot = self.slot(session)?;
+        let out = run_mux(
+            "display-message",
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &slot.exact_target,
+                "#{pane_current_command}",
+            ],
+        )
+        .await?;
+        classify_status(&out, "display-message", session)?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
     pub async fn has_session(&self, session: &str) -> Result<bool> {
         let slot = self.slot(session)?;
         let output = run_mux("has-session", &["has-session", "-t", &slot.exact_target]).await?;

@@ -12,7 +12,7 @@ use crate::setup;
 
 const USAGE: &str = "\
 Usage:
-  tebis hooks install   [<dir>] [--agent claude|copilot]
+  tebis hooks install   [<dir>] [--agent claude|copilot|agent]
   tebis hooks uninstall [<dir>]
   tebis hooks status    [<dir>]
   tebis hooks list
@@ -58,7 +58,7 @@ fn install(args: &[String]) -> Result<()> {
     let agent = match parsed.agent {
         Some(a) => a,
         None => detect_agent_from_config()?.with_context(|| {
-            "cannot detect agent — pass --agent claude|copilot, \
+            "cannot detect agent — pass --agent claude|copilot|agent, \
              or set TELEGRAM_AUTOSTART_COMMAND to a supported agent"
         })?,
     };
@@ -115,7 +115,7 @@ fn uninstall(args: &[String]) -> Result<()> {
     let mut total_modified = Vec::new();
     let mut total_deleted = Vec::new();
     let mut total_events = Vec::new();
-    for agent in [AgentKind::Claude, AgentKind::Copilot] {
+    for agent in [AgentKind::Claude, AgentKind::Copilot, AgentKind::Agent] {
         let mgr = agent_hooks::for_kind(agent);
         let status = mgr
             .status(&dir)
@@ -239,7 +239,7 @@ fn status(args: &[String]) -> Result<()> {
 
     println!();
     println!("  {} {}", style("dir:").dim(), style(dir.display()).bold());
-    for agent in [AgentKind::Claude, AgentKind::Copilot] {
+    for agent in [AgentKind::Claude, AgentKind::Copilot, AgentKind::Agent] {
         let mgr = agent_hooks::for_kind(agent);
         let r = mgr
             .status(&dir)
@@ -269,11 +269,14 @@ fn parse_args(args: &[String]) -> Result<Args> {
             "--agent" => {
                 let v = iter
                     .next()
-                    .context("--agent requires a value (claude|copilot)")?;
+                    .context("--agent requires a value (claude|copilot|agent)")?;
                 agent = Some(match v.as_str() {
                     "claude" | "claude-code" => AgentKind::Claude,
                     "copilot" | "copilot-cli" => AgentKind::Copilot,
-                    other => bail!("unknown --agent value {other:?} (expected claude|copilot)"),
+                    "agent" | "cursor-agent" => AgentKind::Agent,
+                    other => {
+                        bail!("unknown --agent value {other:?} (expected claude|copilot|agent)")
+                    }
                 });
             }
             other if other.starts_with('-') => bail!("unknown flag: {other}"),

@@ -46,7 +46,7 @@ divergence" rule.
 - `src/inspect/{mod,server,render}.rs` — opt-in local HTML dashboard. `INSPECT_PORT=<n>` → `127.0.0.1:<n>`. Loopback-only, CSRF-checked, zero JS. `server.rs` handles HTTP + routing + env-file I/O via `env_file::atomic_write_0600`; `render.rs` handles HTML + JSON + inline CSS. `HooksInfo` row shows mode + every project dir from the manifest.
 - `src/notify/{mod,listener,format}.rs` — opt-in listener for hook-pushed summaries. Transport is `platform::peer_listener` (UDS on Unix, Named Pipe on Windows — both owner-only, peer-authed). `mod.rs` owns `Forwarder` trait + `TelegramForwarder` + `Payload`. `listener.rs` is pure protocol (newline-framed JSON, 16 KiB cap). `format.rs` is HTML body formatting.
 - `src/setup/{mod,steps,discover,ui}.rs` — six-step first-run wizard. `mod.rs` runs steps + preserves user-added env keys across re-runs. `steps.rs` has each step fn + validators (step 5 is hook-mode, defaulting Auto when the autostart command resolves to a known agent). `discover.rs` parses existing env via `env_file::parse_kv_line`. `ui.rs` is the terminal rendering primitives.
-- `src/agent_hooks/{mod,agent,claude,copilot,manifest,jsonfile,test_support}.rs` — native-hook installation for Claude Code + Copilot CLI. `agent.rs` owns `AgentKind` + `HooksMode`. `claude.rs` merges into `.claude/settings.local.json` (lowest-precedence project layer); `copilot.rs` writes a single sentinel `.github/hooks/tebis.json`. Hook scripts embedded via `include_str!` — `.sh` on Unix, `.ps1` on Windows (per-OS cfg-gated constants). `script_command(script_path)` produces the per-OS command string (raw path on Unix, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<path>"` on Windows). `manifest.rs` tracks every project-dir/agent pair at `$XDG_DATA_HOME/tebis/installed.json`.
+- `src/agent_hooks/{mod,agent,claude,copilot,cursor_agent,manifest,jsonfile,test_support}.rs` — native-hook installation for Claude Code, Copilot CLI, and Cursor Agent. `agent.rs` owns `AgentKind` + `HooksMode`. `claude.rs` merges into `.claude/settings.local.json` (lowest-precedence project layer); `copilot.rs` writes a single sentinel `.github/hooks/tebis.json`; `cursor_agent.rs` merges `beforeSubmitPrompt`, `beforeShellExecution`, `afterAgentResponse`, and `stop` into `.cursor/hooks.json`. Hook scripts embedded via `include_str!` — `.sh` on Unix, `.ps1` on Windows (per-OS cfg-gated constants). `script_command(script_path)` produces the per-OS command string (raw path on Unix, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<path>"` on Windows). `manifest.rs` tracks every project-dir/agent pair at `$XDG_DATA_HOME/tebis/installed.json`.
 - `src/hooks_cli.rs` — `tebis hooks {install,uninstall,status,list}`. Unix: probes `jq` + `nc` on `$PATH`. Windows: probes `powershell.exe` / `pwsh.exe`. Both scan for legacy (pre-Phase-2) hook entries.
 - `src/service/{mod,unix,windows}.rs` — per-OS service install. `unix.rs`: launchd on macOS, systemd user on Linux. `windows.rs`: Task Scheduler via `schtasks.exe /Create /SC ONLOGON /RL LIMITED` — runs in the user's session so per-user paths + Git Bash + Claude Code autostart all work (SCM services default to LocalSystem, which would break all of that).
 
@@ -194,6 +194,17 @@ events carry an `agentId`; main-agent events omit it — we use that to
 route `agentStop` (main only) vs. `subagentStop` (sub only) tail
 extraction. Claude's transcript shape is different (`assistant` events
 with structured content blocks); see `claude-hook.sh` for that variant.
+
+**Cursor Agent** (`agent` / `cursor-agent`): install `beforeSubmitPrompt`,
+`beforeShellExecution`, `afterAgentResponse`, and `stop` into
+`<project>/.cursor/hooks.json`. `beforeSubmitPrompt` is the turn-start
+pair of `stop` and forwards “模型正在思考中”; the hook prints no JSON, so
+it does not block the prompt. `beforeShellExecution` forwards the command
+so the phone can answer `y`
+or `n`; the hook does not allow or deny. `stop` has no assistant text.
+`afterAgentResponse` carries `text` and is fired, unawaited, just before
+`stop`, so the hook caches that text and forwards it on `stop`. Do not
+capture-pane an `agent` foreground — the Ink TUI is not a reply.
 
 **Dependencies**: the embedded hook scripts shell out to `jq` and `nc`
 (BSD netcat on macOS; `netcat-openbsd` on Debian/Ubuntu). `tebis hooks

@@ -57,6 +57,7 @@ pub fn uninstall_all_project_hooks() -> HookCleanupReport {
         let kind = match entry.agent.as_str() {
             "claude" => AgentKind::Claude,
             "copilot" => AgentKind::Copilot,
+            "agent" => AgentKind::Agent,
             other => {
                 // Future tebis versions may grow new agent kinds. We
                 // skip cleanup but record so purge stays partial — the
@@ -247,15 +248,20 @@ pub fn print_hook_cleanup_summary(report: &HookCleanupReport) {
         return;
     }
     println!();
-    println!(
-        "{}  Removed project hooks:",
-        style("✓").green().bold()
-    );
+    println!("{}  Removed project hooks:", style("✓").green().bold());
     for p in &report.files_modified {
-        println!("    {} {}", style("modified").dim(), style(p.display()).dim());
+        println!(
+            "    {} {}",
+            style("modified").dim(),
+            style(p.display()).dim()
+        );
     }
     for p in &report.files_deleted {
-        println!("    {} {}", style("deleted ").dim(), style(p.display()).dim());
+        println!(
+            "    {} {}",
+            style("deleted ").dim(),
+            style(p.display()).dim()
+        );
     }
     for p in &report.projects_skipped_missing {
         println!(
@@ -390,16 +396,9 @@ pub fn remove_from_user_path(install_dir: &std::path::Path) -> bool {
     // Write-back script. Single-quote new_value with PS-style escape
     // (double the single quotes).
     let escaped = new_value.replace('\'', "''");
-    let script = format!(
-        "[Environment]::SetEnvironmentVariable('Path','{escaped}','User')"
-    );
+    let script = format!("[Environment]::SetEnvironmentVariable('Path','{escaped}','User')");
     let write = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output();
     match write {
         Ok(o) if o.status.success() => true,
@@ -493,7 +492,8 @@ alias ll='ls -la'
     fn strip_marker_block_preserves_crlf() {
         // CRLF rc file (rare on Unix but possible via shared dotfiles).
         // The marker block should drop, everything else stays byte-exact.
-        let input = "export EDITOR=vim\r\n# added by tebis installer\r\nexport PATH=x\r\nalias ll=ls\r\n";
+        let input =
+            "export EDITOR=vim\r\n# added by tebis installer\r\nexport PATH=x\r\nalias ll=ls\r\n";
         let got = strip_marker_block(input, "# added by tebis installer");
         assert_eq!(got, "export EDITOR=vim\r\nalias ll=ls\r\n");
     }

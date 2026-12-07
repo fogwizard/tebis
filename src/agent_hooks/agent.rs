@@ -8,6 +8,8 @@ use crate::env_file;
 pub enum AgentKind {
     Claude,
     Copilot,
+    /// Cursor CLI (`agent` / `cursor-agent`).
+    Agent,
 }
 
 /// Policy for tebis-installed agent hooks.
@@ -35,6 +37,7 @@ impl AgentKind {
         match leaf {
             "claude" | "claude-code" => Some(Self::Claude),
             "copilot" | "copilot-cli" | "gh-copilot" => Some(Self::Copilot),
+            "agent" | "cursor-agent" => Some(Self::Agent),
             _ => None,
         }
     }
@@ -44,6 +47,7 @@ impl AgentKind {
         match self {
             Self::Claude => "Claude Code",
             Self::Copilot => "GitHub Copilot CLI",
+            Self::Agent => "Cursor Agent",
         }
     }
 }
@@ -56,6 +60,8 @@ mod tests {
     fn bare_binary_names() {
         assert_eq!(AgentKind::detect("claude"), Some(AgentKind::Claude));
         assert_eq!(AgentKind::detect("copilot"), Some(AgentKind::Copilot));
+        assert_eq!(AgentKind::detect("agent"), Some(AgentKind::Agent));
+        assert_eq!(AgentKind::detect("cursor-agent"), Some(AgentKind::Agent));
     }
 
     #[test]
@@ -79,6 +85,10 @@ mod tests {
         assert_eq!(
             AgentKind::detect("copilot --continue"),
             Some(AgentKind::Copilot)
+        );
+        assert_eq!(
+            AgentKind::detect("/home/fog/.local/bin/agent"),
+            Some(AgentKind::Agent)
         );
     }
 

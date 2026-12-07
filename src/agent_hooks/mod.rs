@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod claude;
 pub mod copilot;
+pub mod cursor_agent;
 mod jsonfile;
 pub mod legacy;
 pub mod manifest;
@@ -44,6 +45,16 @@ const COPILOT_HOOK_SCRIPT: &str = include_str!("../../contrib/copilot/copilot-ho
 #[cfg(windows)]
 const COPILOT_HOOK_SCRIPT: &str = include_str!("../../contrib/copilot/copilot-hook.ps1");
 
+#[cfg(unix)]
+const AGENT_HOOK_FILE: &str = "agent-hook.sh";
+#[cfg(windows)]
+const AGENT_HOOK_FILE: &str = "agent-hook.ps1";
+
+#[cfg(unix)]
+const AGENT_HOOK_SCRIPT: &str = include_str!("../../contrib/agent/agent-hook.sh");
+#[cfg(windows)]
+const AGENT_HOOK_SCRIPT: &str = include_str!("../../contrib/agent/agent-hook.ps1");
+
 /// Per-agent install / uninstall / status. All methods are idempotent; ours
 /// are identified by the sentinel script path.
 pub trait HookManager: Send + Sync {
@@ -75,6 +86,7 @@ pub fn for_kind(kind: AgentKind) -> Box<dyn HookManager> {
     match kind {
         AgentKind::Claude => Box::new(claude::ClaudeHooks),
         AgentKind::Copilot => Box::new(copilot::CopilotHooks),
+        AgentKind::Agent => Box::new(cursor_agent::CursorAgentHooks),
     }
 }
 
@@ -91,6 +103,7 @@ pub fn materialize(agent: AgentKind) -> Result<PathBuf> {
     let (name, content) = match agent {
         AgentKind::Claude => (CLAUDE_HOOK_FILE, CLAUDE_HOOK_SCRIPT),
         AgentKind::Copilot => (COPILOT_HOOK_FILE, COPILOT_HOOK_SCRIPT),
+        AgentKind::Agent => (AGENT_HOOK_FILE, AGENT_HOOK_SCRIPT),
     };
     let path = dir.join(name);
     let needs_write = !fs::read_to_string(&path).is_ok_and(|cur| cur == content);
@@ -188,6 +201,7 @@ mod tests {
         for (name, content) in [
             ("claude", CLAUDE_HOOK_SCRIPT),
             ("copilot", COPILOT_HOOK_SCRIPT),
+            ("agent", AGENT_HOOK_SCRIPT),
         ] {
             let path = std::env::temp_dir().join(format!(
                 "tebis-shellcheck-{name}-{}-{:x}.sh",
@@ -237,6 +251,7 @@ mod tests {
         for (name, content) in [
             ("claude", CLAUDE_HOOK_SCRIPT),
             ("copilot", COPILOT_HOOK_SCRIPT),
+            ("agent", AGENT_HOOK_SCRIPT),
         ] {
             assert!(
                 content.contains("TokenImpersonationLevel]::Identification"),

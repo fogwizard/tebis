@@ -59,7 +59,7 @@ session and sends the message to it.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TELEGRAM_HOOKS_MODE` | `off` | Set `auto` to install supported Claude Code or Copilot CLI hooks for the default project |
+| `TELEGRAM_HOOKS_MODE` | `off` | Set `auto` to install supported Claude Code, Copilot CLI, or Cursor Agent hooks for the default project |
 | `TELEGRAM_NOTIFY` | `on` | Set `off` to disable local hook notifications |
 | `NOTIFY_CHAT_ID` | your user ID | Override which chat receives hook replies |
 | `NOTIFY_SOCKET_PATH` | platform default | Unix-only local socket path for hook replies |

@@ -175,6 +175,7 @@ const fn agent_key(agent: AgentKind) -> &'static str {
     match agent {
         AgentKind::Claude => "claude",
         AgentKind::Copilot => "copilot",
+        AgentKind::Agent => "agent",
     }
 }
 
