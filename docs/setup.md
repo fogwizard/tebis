@@ -139,7 +139,10 @@ Useful commands:
 | --- | --- |
 | `/list` | Lists running terminal sessions |
 | `/status` | Shows current target and uptime |
-| `/target <session>` | Makes a session the default target |
+| `/ip` | Shows this host's public IP |
+| `/target <session>` or `/t <session>` | Makes a session the default target |
+| `/new <session>` or `/n <session>` | Creates an empty detached session |
+| `/kill <session>` or `/k <session>` | Kills a session |
 | `/restart` | Restarts the default agent on the next message |
 | `/help` | Shows all commands |
 

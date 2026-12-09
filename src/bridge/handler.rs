@@ -2,7 +2,8 @@
 //! cached default; plain-text retries once via autostart.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
 
 use super::session::SessionState;
 use crate::platform::multiplexer::Mux;
@@ -24,6 +25,8 @@ pub enum Command {
         session: String,
     },
     Status,
+    /// Public egress IP (tries several plain-text IP endpoints).
+    Ip,
     Restart,
     Help,
     /// Targeted usage hint when a command is missing a required argument.
@@ -83,6 +86,9 @@ pub fn parse(text: &str) -> Command {
     if text.eq_ignore_ascii_case("/status") {
         return Command::Status;
     }
+    if text.eq_ignore_ascii_case("/ip") {
+        return Command::Ip;
+    }
     if text.eq_ignore_ascii_case("/restart") {
         return Command::Restart;
     }
@@ -100,28 +106,30 @@ pub fn parse(text: &str) -> Command {
         return Command::UsageHint("/send &lt;session&gt; &lt;text&gt; — missing message text.");
     }
 
-    if let Some(rest) = strip_cmd(text, "/target") {
+    // `/t` is safe beside `/tts` / `/target`: strip_cmd requires a
+    // whitespace separator, so `/tts …` and `/target …` do not match `/t`.
+    if let Some(rest) = strip_cmd(text, "/target").or_else(|| strip_cmd(text, "/t")) {
         let session = normalize_session_arg(rest.trim());
         if !session.is_empty() {
             return Command::Target { session };
         }
-        return Command::UsageHint("/target &lt;session&gt; — missing session name.");
+        return Command::UsageHint("/target|/t &lt;session&gt; — missing session name.");
     }
 
-    if let Some(rest) = strip_cmd(text, "/new") {
+    if let Some(rest) = strip_cmd(text, "/new").or_else(|| strip_cmd(text, "/n")) {
         let session = normalize_session_arg(rest.trim());
         if !session.is_empty() {
             return Command::New { session };
         }
-        return Command::UsageHint("/new &lt;session&gt; — missing session name.");
+        return Command::UsageHint("/new|/n &lt;session&gt; — missing session name.");
     }
 
-    if let Some(rest) = strip_cmd(text, "/kill") {
+    if let Some(rest) = strip_cmd(text, "/kill").or_else(|| strip_cmd(text, "/k")) {
         let session = normalize_session_arg(rest.trim());
         if !session.is_empty() {
             return Command::Kill { session };
         }
-        return Command::UsageHint("/kill &lt;session&gt; — missing session name.");
+        return Command::UsageHint("/kill|/k &lt;session&gt; — missing session name.");
     }
 
     // `/tts` — backend picker. `/tts` alone (or `/tts status`) reports;
@@ -167,6 +175,7 @@ async fn handle(cmd: Command, deps: &Deps<'_>) -> HandleResult {
         Command::New { session } => new(deps, &session).await,
         Command::Kill { session } => kill(deps, &session).await,
         Command::Status => Ok(Response::Text(status(deps))),
+        Command::Ip => public_ip().await,
         Command::Restart => restart(deps).await,
         Command::Help => Ok(Response::Text(help_text(deps.session.autostart_session()))),
         Command::UsageHint(msg) => Ok(Response::Text(msg.to_string())),
@@ -273,6 +282,62 @@ fn status(deps: &Deps<'_>) -> String {
     format!("<pre>{}</pre>", sanitize::escape_html(&body))
 }
 
+/// Plain-text IP endpoints. Some hosts (notably `api.ipify.org`) are
+/// unreachable from parts of CN; try a few until one returns a parseable IP.
+const PUBLIC_IP_URLS: &[&str] = &[
+    "https://ifconfig.me/ip",
+    "https://api64.ipify.org",
+    "https://icanhazip.com",
+    "https://ipinfo.io/ip",
+];
+
+async fn public_ip() -> HandleResult {
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .https_only(true)
+        .user_agent(concat!("tebis/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut last_err = String::from("no public-IP endpoint succeeded");
+    for url in PUBLIC_IP_URLS {
+        match fetch_public_ip(&client, url).await {
+            Ok(ip) => {
+                return Ok(Response::Text(format!(
+                    "http://{}",
+                    sanitize::escape_html(&ip.to_string())
+                )));
+            }
+            Err(e) => {
+                tracing::debug!(url, err = %e, "public IP probe failed");
+                last_err = e;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+async fn fetch_public_ip(client: &reqwest::Client, url: &str) -> Result<IpAddr, String> {
+    let body = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    body.trim()
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .parse()
+        .map_err(|e| format!("{url} returned a non-IP body: {e}"))
+}
+
 async fn restart(deps: &Deps<'_>) -> HandleResult {
     let Some(name) = deps.session.autostart_session() else {
         return Err("No autostart session configured; nothing to restart.".to_string());
@@ -347,10 +412,11 @@ const HELP_BASE: &str = concat!(
     "<b>Commands:</b>\n",
     "/list — list multiplexer sessions (✓ = allowlisted)\n",
     "/status — show bridge state\n",
+    "/ip — show this host's public IP\n",
     "/send &lt;session&gt; &lt;text&gt; — send text to session\n",
-    "/target &lt;session&gt; — set default session\n",
-    "/new &lt;session&gt; — create an empty detached multiplexer session\n",
-    "/kill &lt;session&gt; — kill a multiplexer session\n",
+    "/target|/t &lt;session&gt; — set default session\n",
+    "/new|/n &lt;session&gt; — create an empty detached multiplexer session\n",
+    "/kill|/k &lt;session&gt; — kill a multiplexer session\n",
     "/restart — kill autostart session, re-provision on next message\n",
     "/tts [off|say|winrt|kokoro-local|kokoro-remote|status] — pick or disable voice replies\n",
     "/help — show this help\n\n",
@@ -385,12 +451,20 @@ mod tests {
             Command::New { .. } => "new",
             Command::Kill { .. } => "kill",
             Command::Status => "status",
+            Command::Ip => "ip",
             Command::Restart => "restart",
             Command::Help => "help",
             Command::UsageHint(_) => "usage_hint",
             Command::Tts(_) => "tts",
             Command::PlainText(_) => "plain",
         }
+    }
+
+    #[test]
+    fn ip_parses() {
+        assert_eq!(kind(&parse("/ip")), "ip");
+        assert_eq!(kind(&parse("/IP")), "ip");
+        assert_eq!(kind(&parse("  /ip  ")), "ip");
     }
 
     #[test]
@@ -477,6 +551,36 @@ mod tests {
         // requires whitespace-then-arg, so both fall through to generic help.
         assert_eq!(kind(&parse("/target")), "help");
         assert_eq!(kind(&parse("/target ")), "help");
+    }
+
+    #[test]
+    fn short_aliases_for_target_new_kill() {
+        match parse("/t shell") {
+            Command::Target { session } => assert_eq!(session, "shell"),
+            c => panic!("{}", kind(&c)),
+        }
+        match parse("/n shell") {
+            Command::New { session } => assert_eq!(session, "shell"),
+            c => panic!("{}", kind(&c)),
+        }
+        match parse("/k shell") {
+            Command::Kill { session } => assert_eq!(session, "shell"),
+            c => panic!("{}", kind(&c)),
+        }
+        assert_eq!(kind(&parse("/t")), "help");
+        assert_eq!(kind(&parse("/n")), "help");
+        assert_eq!(kind(&parse("/k")), "help");
+    }
+
+    #[test]
+    fn short_aliases_do_not_steal_longer_commands() {
+        assert_eq!(kind(&parse("/tts")), "tts");
+        assert_eq!(kind(&parse("/tts off")), "tts");
+        assert_eq!(kind(&parse("/ttsextra")), "help");
+        match parse("/target shell") {
+            Command::Target { session } => assert_eq!(session, "shell"),
+            c => panic!("{}", kind(&c)),
+        }
     }
 
     #[test]
