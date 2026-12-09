@@ -7,7 +7,8 @@
 
 $ErrorActionPreference = 'Continue'
 
-$MaxChars = 1500
+# Fits one DingTalk/Telegram reply after HTML wrap (~4000).
+$MaxChars = 3500
 
 function Resolve-PipeName {
     $override = $env:NOTIFY_SOCKET_PATH

@@ -13,7 +13,8 @@
 set -u
 set -o pipefail
 
-MAX_CHARS=1500
+# Fits one DingTalk/Telegram reply after HTML wrap (~4000).
+MAX_CHARS=3500
 
 resolve_socket() {
     if [[ -n "${NOTIFY_SOCKET_PATH:-}" ]]; then

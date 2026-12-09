@@ -84,11 +84,12 @@ pub async fn handle_update(ctx: HandlerContext, staff_id: String, text: String) 
         }
         Response::Sent { session } => {
             // Agent sessions: the hook forwarder sends the reply. A shell
-            // has nothing to push, so snapshot the pane instead. The Cursor
-            // Agent TUI is not that snapshot — capturing it sends box-drawing
-            // chrome back to the phone.
+            // has nothing to push, so snapshot the pane instead. Ink TUIs
+            // (Claude / Cursor Agent) are not that snapshot — a 600 ms
+            // capture mid-turn looks truncated, and box-drawing chrome is
+            // not a reply.
             if !ctx.session.replies_via_hooks(&session)
-                && !foreground_is_cursor_agent(&ctx, &session).await
+                && !foreground_is_agent_tui(&ctx, &session).await
             {
                 reply_with_pane(&ctx, &staff_id, &session).await;
             }
@@ -254,9 +255,12 @@ const SEND_TYPING_CAP: std::time::Duration = std::time::Duration::from_secs(45);
 /// Shell needs a moment after Enter before `capture-pane` sees the output.
 const PANE_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 
-async fn foreground_is_cursor_agent(ctx: &HandlerContext, session: &str) -> bool {
+async fn foreground_is_agent_tui(ctx: &HandlerContext, session: &str) -> bool {
     match ctx.tmux.foreground_command(session).await {
-        Ok(cmd) => matches!(cmd.as_str(), "agent" | "cursor-agent"),
+        Ok(cmd) => matches!(
+            cmd.as_str(),
+            "agent" | "cursor-agent" | "claude" | "claude-code"
+        ),
         Err(e) => {
             tracing::debug!(err = %e, session, "foreground command probe failed");
             false

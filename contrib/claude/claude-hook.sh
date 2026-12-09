@@ -38,13 +38,15 @@
 set -u
 set -o pipefail
 
-MAX_CHARS=1500
+# Fits one DingTalk/Telegram reply after HTML wrap (~4000). Prefer the
+# full answer when short; only the tail survives when Claude runs long.
+MAX_CHARS=3500
 
 # Prompt wrap injected by UserPromptSubmit. Position-independent phrasing
 # so it works whether the hook appends vs. prepends context.
 WRAP_INSTRUCTION=$(
     cat <<'PROMPT'
-[tebis] When replying, conclude your final message with a concise summary (max 1500 characters) describing what you did and any decisions the user needs to make. If the reply is short or trivial, skip the summary and answer directly. This summary is forwarded to a phone notification.
+[tebis] Keep your final reply under 3500 characters when you can — it is forwarded to a phone notification in full. If you must write more, end with a concise summary of what you did and any decisions the user needs to make; that ending is what gets forwarded. Short or trivial replies need no summary.
 PROMPT
 )
 
