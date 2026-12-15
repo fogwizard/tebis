@@ -67,6 +67,10 @@ Optional env:
   TELEGRAM_AUTOREPLY            `off` to disable terminal-output auto-reply
   TELEGRAM_HOOKS_MODE           `auto` to auto-install agent hooks at autostart
   TELEGRAM_NOTIFY               `off` to disable local hook notifications
+  MLX_SERVE                     `off` to disable default plain-text→mlx-serve (default on)
+  MLX_SERVE_URL                 mlx-serve base URL (default http://192.168.124.16:11234)
+  MLX_SERVE_MODEL               Model id (default Qwen3-Coder-Next-8bit)
+  MLX_SERVE_API_KEY             Bearer token (default mlx-local, or ANTHROPIC_API_KEY)
 
 Docs: README.md · SECURITY.md.
 ";
@@ -473,6 +477,15 @@ async fn run_bridge() -> Result<()> {
     let started_at = Instant::now();
     let typing = bridge::typing::TypingRegistry::new();
     let voice_pref = bridge::voice_pref::VoicePref::new();
+    let mlx = match config.mlx_serve.take() {
+        Some(cfg) => {
+            tracing::info!(url = %cfg.base_url, model = %cfg.model, "mlx-serve default for plain text");
+            Some(Arc::new(tebis::mlx_serve::Client::new(cfg).map_err(
+                |e| anyhow::anyhow!("building mlx-serve client: {e}"),
+            )?))
+        }
+        None => None,
+    };
 
     let auth_failed = Arc::new(AtomicBool::new(false));
     let handler = Arc::new(bridge::RobotHandler {
@@ -489,6 +502,7 @@ async fn run_bridge() -> Result<()> {
         env_file_path: setup::env_file_path().ok(),
         typing: typing.clone(),
         voice_pref: voice_pref.clone(),
+        mlx: mlx.clone(),
     });
     let stream = dingtalk_stream::DingTalkStream::with_config(
         dingtalk_stream::Credential::new(

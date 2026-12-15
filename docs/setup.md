@@ -140,7 +140,7 @@ Useful commands:
 | `/list` | Lists running terminal sessions |
 | `/status` | Shows current target and uptime |
 | `/ip` | Shows this host's public IP |
-| `/target <session>` or `/t <session>` | Makes a session the default target |
+| `/target <session>` or `/t <session>` | Makes a session the default target (`/t -` clears; plain text then goes to mlx-serve) |
 | `/new <session>` or `/n <session>` | Creates an empty detached session |
 | `/kill <session>` or `/k <session>` | Kills a session |
 | `/restart` | Restarts the default agent on the next message |

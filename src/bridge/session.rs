@@ -40,6 +40,11 @@ impl SessionState {
         *self.lock_target() = Some(session);
     }
 
+    /// Drop the default target so plain text falls back to mlx-serve.
+    pub fn clear_target(&self) {
+        *self.lock_target() = None;
+    }
+
     /// Compare-and-clear so a `NotFound` handler doesn't stomp a concurrent `/target`.
     pub fn clear_target_if(&self, session: &str) {
         let mut guard = self.lock_target();

@@ -13,6 +13,7 @@ use crate::audio::stt::SttConfig;
 use crate::audio::tts::{BackendConfig as TtsBackendConfig, TtsConfig};
 use crate::bridge::session::AutostartConfig;
 use crate::env_file;
+use crate::mlx_serve::MlxServeConfig;
 use crate::notify::NotifyConfig;
 use crate::platform::multiplexer::is_valid_session_name;
 
@@ -30,6 +31,8 @@ pub struct Config {
     pub autostart: Option<AutostartConfig>,
     pub hooks_mode: HooksMode,
     pub audio: AudioConfig,
+    /// When set, plain text with no `/target` goes to mlx-serve instead of tmux.
+    pub mlx_serve: Option<MlxServeConfig>,
 }
 
 fn parse_toggle_env(key: &str, default: bool) -> Result<bool> {
@@ -111,6 +114,7 @@ impl Config {
             HooksMode::from_env_str(&env::var("TELEGRAM_HOOKS_MODE").unwrap_or_default())
                 .context("TELEGRAM_HOOKS_MODE")?;
         let audio = load_audio_config()?;
+        let mlx_serve = load_mlx_serve_config()?;
 
         Ok(Self {
             client_id: Arc::from(client_id),
@@ -125,8 +129,60 @@ impl Config {
             autostart,
             hooks_mode,
             audio,
+            mlx_serve,
         })
     }
+}
+
+fn load_mlx_serve_config() -> Result<Option<MlxServeConfig>> {
+    // Default on: plain DingTalk text hits the LAN mlx-serve node. Set
+    // MLX_SERVE=off to restore the old "autostart / default tmux target" path.
+    if !parse_toggle_env("MLX_SERVE", true)? {
+        return Ok(None);
+    }
+    let base_url = env::var("MLX_SERVE_URL")
+        .unwrap_or_else(|_| "http://192.168.124.16:11234".to_string())
+        .trim()
+        .to_string();
+    if base_url.is_empty() {
+        bail!("MLX_SERVE_URL must not be empty");
+    }
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        bail!("MLX_SERVE_URL must start with http:// or https://");
+    }
+    let model = env::var("MLX_SERVE_MODEL")
+        .unwrap_or_else(|_| "Qwen3-Coder-Next-8bit".to_string())
+        .trim()
+        .to_string();
+    if model.is_empty() {
+        bail!("MLX_SERVE_MODEL must not be empty");
+    }
+    let api_key = env::var("MLX_SERVE_API_KEY")
+        .or_else(|_| env::var("ANTHROPIC_API_KEY"))
+        .unwrap_or_else(|_| "mlx-local".to_string());
+    // Keep the default modest — long budgets make short chats feel slow
+    // even when the model would have stopped earlier on some servers.
+    let max_tokens: u32 = env::var("MLX_SERVE_MAX_TOKENS")
+        .unwrap_or_else(|_| "1024".to_string())
+        .parse()
+        .context("MLX_SERVE_MAX_TOKENS must be a valid integer")?;
+    if !(16..=8192).contains(&max_tokens) {
+        bail!("MLX_SERVE_MAX_TOKENS must be between 16 and 8192");
+    }
+    let timeout_sec: u64 = env::var("MLX_SERVE_TIMEOUT_SEC")
+        .unwrap_or_else(|_| "180".to_string())
+        .parse()
+        .context("MLX_SERVE_TIMEOUT_SEC must be a valid integer")?;
+    if !(5..=600).contains(&timeout_sec) {
+        bail!("MLX_SERVE_TIMEOUT_SEC must be between 5 and 600");
+    }
+    Ok(Some(MlxServeConfig {
+        base_url,
+        model,
+        api_key,
+        max_tokens,
+        timeout: std::time::Duration::from_secs(timeout_sec),
+    }))
 }
 
 fn load_audio_config() -> Result<AudioConfig> {

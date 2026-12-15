@@ -20,6 +20,7 @@ use crate::bridge::typing::TypingRegistry;
 use crate::bridge::voice_pref::VoicePref;
 use crate::dingtalk::{self, TurnBody};
 use crate::metrics::Metrics;
+use crate::mlx_serve;
 use crate::platform::multiplexer::Mux;
 use crate::security;
 
@@ -37,6 +38,7 @@ pub struct RobotHandler {
     pub env_file_path: Option<PathBuf>,
     pub typing: Arc<TypingRegistry>,
     pub voice_pref: Arc<VoicePref>,
+    pub mlx: Option<Arc<mlx_serve::Client>>,
 }
 
 impl RobotHandler {
@@ -89,6 +91,7 @@ impl CallbackHandler for RobotHandler {
             env_file_path: self.env_file_path.clone(),
             typing: self.typing.clone(),
             voice_pref: self.voice_pref.clone(),
+            mlx: self.mlx.clone(),
         };
         match turn.body {
             TurnBody::Text(text) => {

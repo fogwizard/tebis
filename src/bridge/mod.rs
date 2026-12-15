@@ -10,7 +10,7 @@ pub mod voice_pref;
 pub use dingtalk_in::RobotHandler;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -23,6 +23,7 @@ use voice_pref::VoicePref;
 use crate::audio::AudioSubsystem;
 use crate::dingtalk::Outbound;
 use crate::metrics::Metrics;
+use crate::mlx_serve;
 use crate::platform::multiplexer::Mux;
 use crate::sanitize;
 
@@ -41,6 +42,8 @@ pub struct HandlerContext {
     pub typing: Arc<TypingRegistry>,
     /// Drives TTS for both sync replies and async hook replies.
     pub voice_pref: Arc<VoicePref>,
+    /// Plain text with no `/target` is answered by mlx-serve when set.
+    pub mlx: Option<Arc<mlx_serve::Client>>,
 }
 
 pub async fn handle_update(ctx: HandlerContext, staff_id: String, text: String) {
@@ -55,6 +58,15 @@ pub async fn handle_update(ctx: HandlerContext, staff_id: String, text: String) 
 
     let cmd = handler::parse(&text);
 
+    // Brief ack before a potentially slow mlx round-trip; final reply is one message.
+    if let handler::Command::PlainText(_) = &cmd
+        && ctx.session.target().is_none()
+        && ctx.mlx.is_some()
+        && let Err(e) = ctx.reply.send_plain("模型正在思考中").await
+    {
+        tracing::warn!(err = %e, "Failed to send mlx thinking status");
+    }
+
     let response = if let handler::Command::Tts(verb) = cmd {
         handle_tts_command(&ctx, &verb)
     } else {
@@ -62,6 +74,7 @@ pub async fn handle_update(ctx: HandlerContext, staff_id: String, text: String) 
             tmux: &ctx.tmux,
             session: &ctx.session,
             started_at: ctx.started_at,
+            mlx: ctx.mlx.as_deref(),
         };
         handler::execute(cmd, &deps).await
     };
@@ -250,10 +263,10 @@ fn platform_service_name() -> &'static str {
     }
 }
 
-const SEND_TYPING_CAP: std::time::Duration = std::time::Duration::from_secs(45);
+const SEND_TYPING_CAP: Duration = Duration::from_secs(45);
 
 /// Shell needs a moment after Enter before `capture-pane` sees the output.
-const PANE_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
+const PANE_SETTLE: Duration = Duration::from_millis(600);
 
 async fn foreground_is_agent_tui(ctx: &HandlerContext, session: &str) -> bool {
     match ctx.tmux.foreground_command(session).await {

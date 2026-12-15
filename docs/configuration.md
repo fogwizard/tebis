@@ -64,6 +64,19 @@ session and sends the message to it.
 | `NOTIFY_CHAT_ID` | your user ID | Override which chat receives hook replies |
 | `NOTIFY_SOCKET_PATH` | platform default | Unix-only local socket path for hook replies |
 
+## mlx-serve (default plain text)
+
+When no `/target` session is set, plain DingTalk text is sent to mlx-serve (`/v1/chat/completions`) and the completion is replied as one message. Use `/target <session>` (or `/t <session>`) to type into a multiplexer session instead; `/t -` clears the target.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MLX_SERVE` | `on` | Set `off` to disable and restore autostart/tmux-only plain text |
+| `MLX_SERVE_URL` | `http://192.168.124.16:11234` | mlx-serve base URL |
+| `MLX_SERVE_MODEL` | `Qwen3-Coder-Next-8bit` | Model id from `GET /v1/models` |
+| `MLX_SERVE_API_KEY` | `mlx-local` (or `ANTHROPIC_API_KEY`) | Bearer token |
+| `MLX_SERVE_MAX_TOKENS` | `1024` | Completion budget |
+| `MLX_SERVE_TIMEOUT_SEC` | `180` | HTTP timeout |
+
 For details, see [Agent hooks](hooks.md).
 
 ## Dashboard

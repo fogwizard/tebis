@@ -19,6 +19,7 @@ pub mod hooks_cli;
 pub mod inspect;
 pub mod lockfile;
 pub mod metrics;
+pub mod mlx_serve;
 pub mod notify;
 pub mod platform;
 pub mod preflight;

@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use super::session::SessionState;
+use crate::mlx_serve;
 use crate::platform::multiplexer::Mux;
 use crate::sanitize;
 
@@ -61,6 +62,7 @@ pub struct Deps<'a> {
     pub tmux: &'a Mux,
     pub session: &'a SessionState,
     pub started_at: Instant,
+    pub mlx: Option<&'a mlx_serve::Client>,
 }
 
 /// Returns `None` on `/cmdmore` so `/newt` isn't mistaken for `/new t`.
@@ -233,6 +235,13 @@ async fn send(deps: &Deps<'_>, session: &str, text: &str) -> HandleResult {
 }
 
 fn target(deps: &Deps<'_>, session: String) -> HandleResult {
+    if session == "-"
+        || session.eq_ignore_ascii_case("clear")
+        || session.eq_ignore_ascii_case("none")
+    {
+        deps.session.clear_target();
+        return Ok(Response::ReactSuccess);
+    }
     deps.tmux
         .validate_session(&session)
         .map_err(|e| e.to_string())?;
@@ -269,6 +278,10 @@ fn status(deps: &Deps<'_>) -> String {
         .session
         .autostart_session()
         .unwrap_or("(not configured)");
+    let mlx = deps.mlx.map_or_else(
+        || "(off)".to_string(),
+        |c| format!("{} · {}", c.base_url(), c.model()),
+    );
     let allowlist = if deps.tmux.is_permissive() {
         "(any)".to_string()
     } else {
@@ -277,7 +290,7 @@ fn status(deps: &Deps<'_>) -> String {
     let uptime = format_uptime(deps.started_at.elapsed());
 
     let body = format!(
-        "target:    {target}\nautostart: {autostart}\nallowlist: {allowlist}\nuptime:    {uptime}"
+        "target:    {target}\nmlx:       {mlx}\nautostart: {autostart}\nallowlist: {allowlist}\nuptime:    {uptime}"
     );
     format!("<pre>{}</pre>", sanitize::escape_html(&body))
 }
@@ -354,8 +367,17 @@ async fn restart(deps: &Deps<'_>) -> HandleResult {
     )))
 }
 
-/// Resolve-or-autostart + send; on `NotFound` kill + reprovision + retry once.
+/// With a `/target` session: type into tmux. Without one: ask mlx-serve
+/// when configured, otherwise fall back to autostart provisioning.
 async fn plain_text(deps: &Deps<'_>, text: &str) -> HandleResult {
+    if deps.session.target().is_none()
+        && let Some(mlx) = deps.mlx
+    {
+        let reply = mlx.chat(text).await?;
+        let body = sanitize::escape_html(&reply);
+        return Ok(Response::Text(sanitize::wrap_and_truncate(&body, "", "")));
+    }
+
     let session = resolve_or_autostart_str(deps).await?;
     match deps.tmux.send_keys(&session, text).await {
         Ok(()) => Ok(Response::Sent { session }),
@@ -414,16 +436,15 @@ const HELP_BASE: &str = concat!(
     "/status — show bridge state\n",
     "/ip — show this host's public IP\n",
     "/send &lt;session&gt; &lt;text&gt; — send text to session\n",
-    "/target|/t &lt;session&gt; — set default session\n",
+    "/target|/t &lt;session&gt; — set default session (/t - clears it)\n",
     "/new|/n &lt;session&gt; — create an empty detached multiplexer session\n",
     "/kill|/k &lt;session&gt; — kill a multiplexer session\n",
     "/restart — kill autostart session, re-provision on next message\n",
     "/tts [off|say|winrt|kokoro-local|kokoro-remote|status] — pick or disable voice replies\n",
     "/help — show this help\n\n",
-    "Plain text is sent to the default target session. If autostart is ",
-    "configured and no target is set, the first plain-text message ",
-    "auto-provisions a session running the configured command ",
-    "(e.g. <code>claude</code>) in the configured directory.",
+    "Plain text with no /target goes to mlx-serve and the reply is sent ",
+    "back here. After /target &lt;session&gt;, plain text is typed into that ",
+    "multiplexer session instead. /send always targets a named session.",
 );
 
 // Keep HELP_BASE well under Telegram's 4096-char ceiling.
@@ -565,6 +586,14 @@ mod tests {
         }
         match parse("/k shell") {
             Command::Kill { session } => assert_eq!(session, "shell"),
+            c => panic!("{}", kind(&c)),
+        }
+        match parse("/t -") {
+            Command::Target { session } => assert_eq!(session, "-"),
+            c => panic!("{}", kind(&c)),
+        }
+        match parse("/t clear") {
+            Command::Target { session } => assert_eq!(session, "clear"),
             c => panic!("{}", kind(&c)),
         }
         assert_eq!(kind(&parse("/t")), "help");
