@@ -137,14 +137,16 @@ Useful commands:
 
 | Command | What it does |
 | --- | --- |
-| `/list` | Lists running terminal sessions |
-| `/status` | Shows current target and uptime |
+| `/list` or `/l` | Lists running terminal sessions |
+| `/status` or `/stat` | Shows current target and uptime |
 | `/ip` | Shows this host's public IP |
+| `/free` | Shows memory (`free -h`) and disk (`df -h`) |
+| `/care` | Lists boarding records; `/care del <phone>`; `/care add <phone> <camN> <number> <name>` |
 | `/target <session>` or `/t <session>` | Makes a session the default target (`/t -` clears; plain text then goes to mlx-serve) |
 | `/new <session>` or `/n <session>` | Creates an empty detached session |
 | `/kill <session>` or `/k <session>` | Kills a session |
 | `/restart` | Restarts the default agent on the next message |
-| `/help` | Shows all commands |
+| `/help` or `/h` | Shows all commands |
 
 ## Troubleshooting
 
