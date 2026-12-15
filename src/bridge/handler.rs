@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::net::IpAddr;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,8 @@ pub enum Command {
     Free,
     /// Vigil boarding (寄养) at CARE_URL / default loopback.
     Care(CareVerb),
+    /// Run cwd-relative `scripts/daily_check.sh`.
+    Check,
     Restart,
     Help,
     /// Targeted usage hint when a command is missing a required argument.
@@ -112,6 +115,9 @@ pub fn parse(text: &str) -> Command {
     }
     if text.eq_ignore_ascii_case("/free") {
         return Command::Free;
+    }
+    if text.eq_ignore_ascii_case("/check") {
+        return Command::Check;
     }
     if text.eq_ignore_ascii_case("/care") {
         return Command::Care(CareVerb::List);
@@ -210,6 +216,7 @@ async fn handle(cmd: Command, deps: &Deps<'_>) -> HandleResult {
         Command::Status => Ok(Response::Text(status(deps))),
         Command::Ip => public_ip().await,
         Command::Free => host_memory_disk().await,
+        Command::Check => daily_check().await,
         Command::Care(verb) => care(verb).await,
         Command::Restart => restart(deps).await,
         Command::Help => Ok(Response::Text(help_text(deps.session.autostart_session()))),
@@ -609,6 +616,53 @@ fn urlencoding_path(s: &str) -> String {
     out
 }
 
+/// Fixed relative path only — never resolve/canonicalize to an absolute path.
+const DAILY_CHECK_SCRIPT: &str = "scripts/daily_check.sh";
+const DAILY_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
+
+async fn daily_check() -> HandleResult {
+    // Relative to the process cwd (e.g. frigate when tebis is started there).
+    if !Path::new(DAILY_CHECK_SCRIPT).is_file() {
+        return Ok(Response::Text(format!("{DAILY_CHECK_SCRIPT} 不存在")));
+    }
+    let run = tokio::process::Command::new("bash")
+        .arg(DAILY_CHECK_SCRIPT)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let output = match tokio::time::timeout(DAILY_CHECK_TIMEOUT, run).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return Err(format!("failed to run `{DAILY_CHECK_SCRIPT}`: {e}")),
+        Err(_) => {
+            return Err(format!(
+                "`{DAILY_CHECK_SCRIPT}` timed out after {}s",
+                DAILY_CHECK_TIMEOUT.as_secs()
+            ));
+        }
+    };
+    let mut body = String::from_utf8_lossy(&output.stdout).into_owned();
+    let err = String::from_utf8_lossy(&output.stderr);
+    if !err.trim().is_empty() {
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push_str(err.trim_end());
+        body.push('\n');
+    }
+    if body.trim().is_empty() {
+        body = if output.status.success() {
+            "(no output)".to_string()
+        } else {
+            format!("(no output; exit {})", output.status)
+        };
+    }
+    let escaped = sanitize::escape_html(body.trim_end());
+    Ok(Response::Text(sanitize::wrap_and_truncate(
+        &escaped, "<pre>", "</pre>",
+    )))
+}
+
 /// `free -h` then `df -h`, merged into one preformatted reply.
 async fn host_memory_disk() -> HandleResult {
     let free_out = run_host_cmd("free", &["-h"]).await?;
@@ -743,6 +797,7 @@ const HELP_BASE: &str = concat!(
     "/status|/stat — show bridge state\n",
     "/ip — show this host's public IP\n",
     "/free — show memory (`free -h`) and disk (`df -h`)\n",
+    "/check — run scripts/daily_check.sh (cwd-relative) and return output\n",
     "/care — list boarding; /care del &lt;phone&gt;; /care add &lt;phone&gt; &lt;camN&gt; &lt;number&gt; &lt;name&gt;\n",
     "/send &lt;session&gt; &lt;text&gt; — send text to session\n",
     "/target|/t &lt;session&gt; — set default session (/t - clears it)\n",
@@ -783,6 +838,7 @@ mod tests {
             Command::Status => "status",
             Command::Ip => "ip",
             Command::Free => "free",
+            Command::Check => "check",
             Command::Care(CareVerb::List) => "care_list",
             Command::Care(CareVerb::Del { .. }) => "care_del",
             Command::Care(CareVerb::Add { .. }) => "care_add",
@@ -806,6 +862,13 @@ mod tests {
         assert_eq!(kind(&parse("/free")), "free");
         assert_eq!(kind(&parse("/FREE")), "free");
         assert_eq!(kind(&parse("  /free  ")), "free");
+    }
+
+    #[test]
+    fn check_parses() {
+        assert_eq!(kind(&parse("/check")), "check");
+        assert_eq!(kind(&parse("/CHECK")), "check");
+        assert_eq!(kind(&parse("  /check  ")), "check");
     }
 
     #[test]

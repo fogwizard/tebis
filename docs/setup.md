@@ -141,6 +141,7 @@ Useful commands:
 | `/status` or `/stat` | Shows current target and uptime |
 | `/ip` | Shows this host's public IP |
 | `/free` | Shows memory (`free -h`) and disk (`df -h`) |
+| `/check` | Runs cwd-relative `scripts/daily_check.sh` and returns its output |
 | `/care` | Lists boarding records; `/care del <phone>`; `/care add <phone> <camN> <number> <name>` |
 | `/target <session>` or `/t <session>` | Makes a session the default target (`/t -` clears; plain text then goes to mlx-serve) |
 | `/new <session>` or `/n <session>` | Creates an empty detached session |
